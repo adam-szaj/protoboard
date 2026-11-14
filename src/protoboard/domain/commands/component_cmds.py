@@ -307,6 +307,7 @@ def _prepare_wire_for_add(
     *,
     knots_resolved: bool,
     created_joints: list[JointKnot],
+    previous_splits: list[SplitRecord],
     endpoint_schematic: Schematic | None,
     endpoint_side: str | None,
     endpoint_net_id: uuid.UUID | None,
@@ -367,6 +368,7 @@ def _prepare_wire_for_add(
         schematic=schematic,
         instances=state.instances,
         components=state.components,
+        previous_splits=previous_splits,
     )
     new_collapses = collapse_endpoint_joints(
         wire,
@@ -406,14 +408,14 @@ class AddWireCommand(Command[ComponentState]):
                 self.wire,
                 knots_resolved=self._knots_resolved,
                 created_joints=self._created_joints,
+                previous_splits=self._splits,
                 endpoint_schematic=getattr(state, "schematic", None),
                 endpoint_side=self.wire.side,
                 endpoint_net_id=None,
                 resolve_endpoint_net=True,
             )
         )
-        if new_splits and not self._splits:
-            self._splits = new_splits
+        self._splits = new_splits
         if new_collapses and not self._collapses:
             self._collapses = new_collapses
 
@@ -508,14 +510,14 @@ class AddWireWithNetsCommand(Command[ComponentState]):
                 self.wire,
                 knots_resolved=self._knots_resolved,
                 created_joints=self._created_joints,
+                previous_splits=self._splits,
                 endpoint_schematic=getattr(state, "schematic", None),
                 endpoint_side=None,
                 endpoint_net_id=None,
                 resolve_endpoint_net=False,
             )
         )
-        if new_splits and not self._splits:
-            self._splits = new_splits
+        self._splits = new_splits
         if new_collapses and not self._collapses:
             self._collapses = new_collapses
         if self._first_apply:

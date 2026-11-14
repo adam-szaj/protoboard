@@ -9,6 +9,7 @@ from math import isclose
 from typing import TYPE_CHECKING, Literal, cast
 
 from protoboard.domain.board.pad_state import SHORT_CIRCUIT
+from protoboard.domain.connectivity.wire_net_map import wire_net_ids_at
 from protoboard.domain.layout.knot import WirePinKnot
 from protoboard.domain.layout.wire import Fragment, Wire
 from protoboard.geometry import Point, point_on_segment_interior, segments_cross_strict
@@ -87,6 +88,12 @@ class InteractiveRoutePlanner:
             if point in self.endpoints:
                 # Intentional endpoints may extend/merge nets on confirmation.
                 net = cast("uuid.UUID | None", electrical_net)
+                contacts = wire_net_ids_at(
+                    point, side, self.session.layout.wires, self.wire_nets
+                )
+                if len(contacts) > 1:
+                    return False
+                net = next(iter(contacts), net)
             elif point in self.pins and (
                 self.net_id is None or electrical_net != self.net_id
             ):

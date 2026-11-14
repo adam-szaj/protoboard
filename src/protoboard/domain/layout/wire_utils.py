@@ -5,8 +5,8 @@ from __future__ import annotations
 
 import uuid
 from collections import defaultdict
-from collections.abc import Iterable
-from dataclasses import dataclass
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, replace
 from enum import Enum
 from typing import TYPE_CHECKING
 
@@ -19,7 +19,7 @@ from protoboard.domain.components.resolution import (
     iter_placed_components,
     resolve_instance_definition,
 )
-from protoboard.domain.layout.knot import JointKnot, PinKnot, WirePinKnot
+from protoboard.domain.layout.knot import JointKnot, Knot, PinKnot, WirePinKnot
 from protoboard.domain.layout.pad_strategy import PadStrategy, Verdict
 from protoboard.domain.layout.placement import (
     iter_footprint_pin_positions,
@@ -58,7 +58,7 @@ from protoboard.domain.layout.wire_pad_geometry import (
 )
 from protoboard.domain.layout.wire_pad_geometry import point_on_pads as point_on_pads
 from protoboard.domain.schematic.net import PinRef
-from protoboard.geometry import Point, rounded_point
+from protoboard.geometry import Point, point_on_segment_interior, rounded_point
 from protoboard.instrumentation.logging import is_debug_enabled
 
 _log = structlog.get_logger(__name__)
@@ -220,10 +220,44 @@ def find_wire_with_interior_vertex_at(
     return None
 
 
+def _find_t_junction_hit(
+    layout: Layout, point: Point, exclude_id: uuid.UUID, board: Board | None
+) -> tuple[Wire, Wire, int] | None:
+    """Return the original wire and a split-ready copy with a vertex at the pad.
+
+    Simplified bare wires may skip pad vertices. Insert only the joining pad
+    in a copy so rejecting a join, or undoing it, preserves the original path.
+    """
+    hit = find_wire_with_interior_vertex_at(layout, point)
+    if hit is not None and hit[0].id != exclude_id:
+        return hit[0], hit[0], hit[1]
+    if board is None or not any(
+        abs(p.x - point.x) < 1e-6 and abs(p.y - point.y) < 1e-6
+        for p in board_pads_union(board)
+    ):
+        return None
+    for wire in layout.wires:
+        if wire.id == exclude_id or point in (wire.path[0], wire.path[-1]):
+            continue
+        cursor = 0
+        for fi, fragment in enumerate(wire.fragments):
+            for i, (a, b) in enumerate(zip(fragment.path, fragment.path[1:])):
+                if not point_on_segment_interior(point, a, b):
+                    continue
+                fragments = [Fragment(list(f.path), f.side) for f in wire.fragments]
+                fragments[fi].path.insert(i + 1, point)
+                expanded = replace(wire, path=[], fragments=fragments)
+                return wire, expanded, cursor + i + 1
+            cursor += len(fragment.path) - 1
+    return None
+
+
 def split_wire_at_vertex(
     layout: Layout,
     wire: Wire,
     vertex_idx: int,
+    *,
+    new_wire_id: uuid.UUID | None = None,
 ) -> tuple[Wire, Wire, JointKnot]:
     """Split ``wire`` into two wires at ``wire.path[vertex_idx]``.
 
@@ -305,19 +339,11 @@ def split_wire_at_vertex(
     a_knot = layout.knots.get(a_knot_id)
     b_knot = layout.knots.get(b_knot_id)
     layout.remove_wire(wire.id)
-    # ``remove_wire`` only prunes JointKnots that became orphan; PinKnots
-    # survive regardless.  Revive any pruned outer joint at its original
-    # position so we can re-attach the half.
-    if a_knot_id not in layout.knots and isinstance(a_knot, JointKnot):
-        layout.knots[a_knot_id] = JointKnot(
-            id=a_knot_id,
-            position=a_knot.position,
-        )
-    if b_knot_id not in layout.knots and isinstance(b_knot, JointKnot):
-        layout.knots[b_knot_id] = JointKnot(
-            id=b_knot_id,
-            position=b_knot.position,
-        )
+    # Revive pruned free joints and wire-pin terminals with their original
+    # identity. PinKnots survive removal independently.
+    for knot in (a_knot, b_knot):
+        if knot is not None and knot.id not in layout.knots:
+            layout.knots[knot.id] = knot.with_wire_ids(frozenset())
 
     # Determine the hub at the split point.  Prefer an existing PinKnot
     # (a pin always wins identity over a joint at the same pad) or an
@@ -372,7 +398,7 @@ def split_wire_at_vertex(
         b=KnotRef(id=shared_hub.id),
     )
     wire_b = Wire(
-        id=uuid.uuid4(),
+        id=new_wire_id if new_wire_id is not None else uuid.uuid4(),
         path=flat_b,
         insulated=wire.insulated,
         side=fragments_b[0].side,
@@ -521,6 +547,8 @@ def make_t_junction(
     vertex_idx: int,
     w_incoming: Wire,
     incoming_endpoint: str,  # "a" or "b" — which end of w_incoming hits the vertex
+    *,
+    new_wire_id: uuid.UUID | None = None,
 ) -> tuple[Wire, Wire, Wire, JointKnot | object]:
     """Atomically build a T-junction: split ``w_through`` at
     ``vertex_idx`` and re-anchor ``w_incoming``'s matching endpoint to
@@ -572,7 +600,9 @@ def make_t_junction(
     )
     # Step 1 — split w_through.  This produces the hub already at the
     # right position (PinKnot reuse / fresh JointKnot).
-    w_a, w_b, hub = split_wire_at_vertex(layout, w_through, vertex_idx)
+    w_a, w_b, hub = split_wire_at_vertex(
+        layout, w_through, vertex_idx, new_wire_id=new_wire_id
+    )
     hub_id = hub.id
 
     # Step 2 — re-anchor w_incoming's endpoint to the hub.  Decrement
@@ -689,37 +719,56 @@ def wire_net_id(
     DRC) get O(1) lookup per vertex; legacy callers (load, persistence)
     fall back to the pin-scan implementation.
 
-    Returns ``None`` when the wire touches no pin at all — those are
-    wires hanging on knot-to-knot junctions, electrically "neutral"
-    until a downstream join determines the net.
+    Without a direct pin, follow shared endpoint knots to connected wires
+    and wire-pin terminals. Geometric insulated crossings are not followed.
+    Returns ``None`` only when no named net is found in that structural chain.
     """
     if pad_index is not None:
         # Hot path — query the index directly. SHORT_CIRCUIT pads are
         # ambiguous so we fall through to the per-vertex pin scan
         # below; in practice short pads are rare and DRC has already
         # flagged them.
-        for vertex in wire.path:
-            net = pad_index.electrical_net_at(vertex, wire.side)
-            if isinstance(net, uuid.UUID):
-                return net
+        for fragment in wire.fragments:
+            for vertex in fragment.path:
+                net = pad_index.electrical_net_at(vertex, fragment.side)
+                if isinstance(net, uuid.UUID):
+                    return net
         return None
     plated: frozenset[Point] | None = (
         frozenset(plated_through_pads(board)) if board is not None else None
     )
-    for vertex in wire.path:
-        pin = _pin_at(
-            vertex,
-            wire.side,
-            layout,
-            instances,
-            components,
-            plated_pads=plated,
-        )
-        if pin is None:
+    pending = [wire]
+    visited: set[uuid.UUID] = set()
+    while pending:
+        current = pending.pop()
+        if current.id in visited:
             continue
-        net = schematic.net_for_pin(pin)
-        if net is not None:
-            return net.id
+        visited.add(current.id)
+        for fragment in current.fragments:
+            for vertex in fragment.path:
+                pin = _pin_at(
+                    vertex,
+                    fragment.side,
+                    layout,
+                    instances,
+                    components,
+                    plated_pads=plated,
+                )
+                if pin is not None:
+                    net = schematic.net_for_pin(pin)
+                    if net is not None:
+                        return net.id
+        # Follow actual shared hubs, never a geometric insulated crossing.
+        for ref in (current.a, current.b):
+            knot = layout.knots.get(ref.id) if ref is not None else None
+            if knot is None:
+                continue
+            if isinstance(knot, WirePinKnot) and knot.net_id is not None:
+                return knot.net_id
+            for wire_id in knot.wire_ids - visited:
+                neighbor = layout.wires.get(wire_id)
+                if neighbor is not None:
+                    pending.append(neighbor)
     return None
 
 
@@ -818,8 +867,9 @@ def can_form_t_junction(
 
     Rules (per user spec 2026-05-30):
 
-    * Sides must match.  A wire on ``top`` and a wire on ``bottom``
-      cannot share one solder joint.  ``INCOMPATIBLE_GEOMETRY``.
+    * Compare the actual fragment sides at the joining point. Opposite-side
+      conductors require a plated-through pad; otherwise return
+      ``INCOMPATIBLE_GEOMETRY``.
     * When schematic context is missing (legacy callers), behave as the
       pre-fix code did: return ``SAFE``.  Pure-geometry callsites
       (in-memory tests) still work without schematic plumbing.
@@ -840,8 +890,17 @@ def can_form_t_junction(
     net-inheritance flow the calling AddWireCommand still has to
     enact.
     """
-    if w_through.side != w_incoming.side:
-        return TJunctionVerdict.INCOMPATIBLE_GEOMETRY, None, None
+    ep_point = w_incoming.path[0] if incoming_endpoint == "a" else w_incoming.path[-1]
+    incoming_side = (
+        w_incoming.fragments[0].side
+        if incoming_endpoint == "a"
+        else w_incoming.fragments[-1].side
+    )
+    through_sides = w_through.sides_at(ep_point)
+    cross_layer = incoming_side not in through_sides
+    if cross_layer:
+        if board is None or ep_point not in plated_through_pads(board):
+            return TJunctionVerdict.INCOMPATIBLE_GEOMETRY, None, None
     if schematic is None or layout is None or instances is None or components is None:
         return TJunctionVerdict.SAFE, None, None
 
@@ -892,10 +951,9 @@ def can_form_t_junction(
         )
         pad = pad_index.pad_at(ep_point)
         if pad is not None:
-            cross_layer = w_through.side != w_incoming.side  # always False here
             d = strategy.can_form_t_junction(
                 pad,
-                w_through.side,
+                incoming_side,
                 net_through,
                 net_incoming,
                 cross_layer,
@@ -948,7 +1006,9 @@ def _classify_t_junction(
                     orphan,
                     net_through,
                 )
-        return TJunctionVerdict.CONFLICT_REJECT, None, None
+        # A conductor without a named net may inherit the other conductor's
+        # net. No two declared nets are joined (see net compatibility rule 0).
+        return TJunctionVerdict.SAFE, None, None
     if net_through == net_incoming:
         return TJunctionVerdict.SAFE, None, None
     return TJunctionVerdict.CONFLICT_REJECT, None, None
@@ -988,12 +1048,10 @@ def split_wires_at_endpoint_collisions(
             if layout.wires.get(w1.id) is None:
                 continue
             for endpoint_name, ep in (("a", w1.path[0]), ("b", w1.path[-1])):
-                hit = find_wire_with_interior_vertex_at(layout, ep)
+                hit = _find_t_junction_hit(layout, ep, w1.id, board)
                 if hit is None:
                     continue
-                w2, vertex_idx = hit
-                if w2.id == w1.id:
-                    continue
+                _original, w2, vertex_idx = hit
                 # Gate the T-junction by net compatibility.  Persistence
                 # passes (load/save) call this without an authoritative
                 # net-rewrite path, so we only treat SAFE as a green
@@ -1260,10 +1318,9 @@ class WireSnapshot:
     # Snapshots of the endpoint knots themselves so revert can revive any
     # that ``remove_wire`` later pruned as orphans (outer joints of the
     # source wires that had no other incident wire than this one).  Keyed
-    # by knot id; ``None`` for ``PinKnot`` entries — pins live in
-    # ``layout.pin_knots`` and survive ``remove_wire`` independently.
-    a_knot: JointKnot | None
-    b_knot: JointKnot | None
+    # by knot id. Preserve wire-pin terminal identity as well as free joints.
+    a_knot: Knot | None
+    b_knot: Knot | None
 
 
 def snapshot_wire(w: Wire, layout: Layout) -> WireSnapshot:
@@ -1271,9 +1328,8 @@ def snapshot_wire(w: Wire, layout: Layout) -> WireSnapshot:
 
     Companion to :func:`remove_wire_capturing_orphans` /
     :func:`restore_wire_with_orphans`: where those capture orphan knots
-    around an actual removal, this records the full wire so a command can
-    rebuild it from scratch.  ``PinKnot`` endpoints are stored as ``None``
-    — pins live in ``layout.pin_knots`` and survive ``remove_wire``.
+    around an actual removal, this records the full wire and endpoint knots
+    so a command can rebuild it without losing wire-pin terminal identity.
     """
     assert w.a is not None and w.b is not None
     a_knot = layout.knots.get(w.a.id)
@@ -1288,8 +1344,8 @@ def snapshot_wire(w: Wire, layout: Layout) -> WireSnapshot:
         b_id=w.b.id,
         fragment_sides=[f.side for f in w.fragments],
         fragment_paths=[list(f.path) for f in w.fragments],
-        a_knot=a_knot if isinstance(a_knot, JointKnot) else None,
-        b_knot=b_knot if isinstance(b_knot, JointKnot) else None,
+        a_knot=a_knot,
+        b_knot=b_knot,
     )
 
 
@@ -1370,10 +1426,7 @@ def restore_split(
             continue
         if snap_knot is None:
             continue
-        layout.knots[knot_id] = JointKnot(
-            id=knot_id,
-            position=snap_knot.position,
-        )
+        layout.knots[knot_id] = snap_knot.with_wire_ids(frozenset())
     layout.add_wire(revived)
 
 
@@ -1406,10 +1459,7 @@ def restore_collapse(layout: Layout, rec: CollapseRecord) -> None:
             if snap_knot is None:
                 continue
             # Revive with empty wire_ids; add_wire repopulates.
-            layout.knots[knot_id] = JointKnot(
-                id=knot_id,
-                position=snap_knot.position,
-            )
+            layout.knots[knot_id] = snap_knot.with_wire_ids(frozenset())
     # Re-insert both source wires.
     for snap in (rec.w1_snapshot, rec.w2_snapshot):
         fragments = [
@@ -1437,6 +1487,7 @@ def split_existing_wires_at_endpoints(
     schematic: Schematic | None,
     instances: dict[uuid.UUID, ComponentInstance],
     components: dict[str, ComponentDefinition],
+    previous_splits: Sequence[SplitRecord] = (),
 ) -> list[SplitRecord]:
     """For each endpoint of ``wire`` that lands on the interior vertex
     of an existing wire, atomically build a T-junction (split that
@@ -1459,12 +1510,10 @@ def split_existing_wires_at_endpoints(
     # but the wire's own ``a``/``b`` knot refs may change as the
     # splits retarget them to the shared hub.
     for endpoint_name, point in (("a", wire.path[0]), ("b", wire.path[-1])):
-        hit = find_wire_with_interior_vertex_at(layout, point)
+        hit = _find_t_junction_hit(layout, point, wire.id, board)
         if hit is None:
             continue
-        w_through, vertex_idx = hit
-        if w_through.id == wire.id:
-            continue
+        original, w_through, vertex_idx = hit
         # Net-conflict gate.  When a fresh wire endpoint sits inside an
         # existing wire of a different net, we leave the geometry as a
         # crossing — collapsing it into a shared hub would short the two
@@ -1493,7 +1542,16 @@ def split_existing_wires_at_endpoints(
             schematic.add_pin_to_net(orphan_pin, net_to_assign)
         # Snapshot the pre-split state of the wire we're about to cut,
         # so revert can rebuild it from one piece.
-        snapshot = snapshot_wire(w_through, layout)
+        snapshot = snapshot_wire(original, layout)
+        previous = next(
+            (
+                record
+                for record in previous_splits
+                if record.original.wire_id == w_through.id
+                and record.incoming_endpoint == endpoint_name
+            ),
+            None,
+        )
         try:
             w_a, w_b, _, hub = make_t_junction(
                 layout,
@@ -1501,6 +1559,7 @@ def split_existing_wires_at_endpoints(
                 vertex_idx,
                 wire,
                 endpoint_name,
+                new_wire_id=previous.new_b_id if previous is not None else None,
             )
         except ValueError:
             # Revert the speculative pin assignment if the split itself

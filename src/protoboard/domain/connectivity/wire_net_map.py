@@ -4,12 +4,30 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Iterable, Mapping
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from protoboard.domain.connectivity.incremental import ConnectivityGraph
     from protoboard.domain.layout.layout import Layout
+    from protoboard.domain.layout.wire import Wire
     from protoboard.domain.schematic.schematic import Schematic
+    from protoboard.geometry import Point
+
+
+def wire_net_ids_at(
+    point: Point,
+    side: str,
+    wires: Iterable[Wire],
+    wire_nets: Mapping[uuid.UUID, uuid.UUID],
+) -> set[uuid.UUID]:
+    """Named conductors geometrically touching a prospective solder endpoint."""
+    return {
+        net_id
+        for wire in wires
+        if (net_id := wire_nets.get(wire.id)) is not None
+        and side in wire.sides_at(point)
+    }
 
 
 def project_wire_net_map(

@@ -18,6 +18,7 @@ from protoboard.controller.ports import LEFT_BUTTON, StatusEvent
 from protoboard.controller.tools.base import ControllerTool
 from protoboard.domain.components.resolution import resolve_instance_definition
 from protoboard.domain.connectivity.incremental import ConnectivityGraph
+from protoboard.domain.connectivity.wire_net_map import wire_net_ids_at
 from protoboard.domain.layout.placement import pin_world_position
 from protoboard.domain.routing.cost_model import RoutingCostModel
 from protoboard.geometry import Point
@@ -472,12 +473,17 @@ class RouteTool(ControllerTool):
         """Resolve a pin or existing conductor at a retained route endpoint."""
         graph = self._session.connectivity_graph()
         source_node = graph.node_for_pad(source, side)
-        if source_node is None:
-            return None
-        for ref, net in self._session.schematic.pin_net_map().items():
-            if graph.node_for_pin(ref) == source_node:
-                return net.id
-        return None
+        if source_node is not None:
+            for ref, net in self._session.schematic.pin_net_map().items():
+                if graph.node_for_pin(ref) == source_node:
+                    return net.id
+        contacts = wire_net_ids_at(
+            source,
+            side,
+            self._session.layout.wires,
+            self._session.cached_wire_net_map(),
+        )
+        return next(iter(contacts)) if len(contacts) == 1 else None
 
     # ------------------------------------------------------------------
     # Route-active visual treatment (Etap 2 + 3)

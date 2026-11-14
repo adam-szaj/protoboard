@@ -351,6 +351,12 @@ for the full semantics.
 **Invariants:**
 
 - A `Wire` has exactly two endpoints. Branching is realised by `JointKnot`s.
+  Routing either endpoint onto an existing same-net wire's intermediate pad
+  splits that wire into two and anchors all three conductors to one shared
+  knot. The pad need not already be a stored path vertex: a simplified segment
+  is split at the joining pad. Side checks use the local fragments, not the
+  wire's first side. Undo restores the original path and terminal identities;
+  redo preserves the split-wire IDs.
 - A fragment boundary appears **only** where the wire physically crosses from
   one side of the board to the other through a plated-through pad (a real via).
 - `insulated` is per-wire: an insulated jumper that crosses through a via stays

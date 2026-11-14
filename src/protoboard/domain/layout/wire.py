@@ -25,7 +25,7 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from protoboard.geometry import Point
+from protoboard.geometry import Point, point_on_segment_interior
 from protoboard.types import Side
 
 
@@ -204,6 +204,17 @@ class Wire:
     fragments: list[Fragment] = field(default_factory=list)
     a: KnotRef | None = None
     b: KnotRef | None = None
+
+    def sides_at(self, point: Point) -> frozenset[Side]:
+        """Sides occupied by the conductor at a point, including both at a via."""
+        return frozenset(
+            fragment.side
+            for fragment in self.fragments
+            if any(
+                point == a or point == b or point_on_segment_interior(point, a, b)
+                for a, b in zip(fragment.path, fragment.path[1:])
+            )
+        )
 
     def __post_init__(self) -> None:
         if self.side not in ("top", "bottom"):
