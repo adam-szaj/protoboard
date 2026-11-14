@@ -6,6 +6,21 @@ from __future__ import annotations
 from protoboard.geometry import Point
 
 
+def test_wire_edit_span_survives_board_layer_rebuild(board_view, session) -> None:
+    from tests.gui.test_wire_edit_tool import _arm_range, _detour_wire
+
+    wire = _detour_wire(session)
+    tool = _arm_range(board_view, wire, 1, 3)
+
+    assert tool.preview.wire_edit.items
+    board_view.mark_board_layer_dirty()
+    board_view.refresh()
+
+    items = tool.preview.wire_edit.items
+    assert items, "scene rebuild must restore the armed fragment overlay"
+    assert all(item.scene() is board_view.scene() for item in items)
+
+
 def test_show_wire_edit_wire_draws_span_items(qtbot) -> None:
     from PySide6.QtWidgets import QGraphicsScene
 

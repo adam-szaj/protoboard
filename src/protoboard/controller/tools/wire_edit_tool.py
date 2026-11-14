@@ -186,6 +186,8 @@ class WireEditTool(ControllerTool):
     def on_scene_cleared(self) -> None:
         if self._preview is not None:
             self._preview.on_scene_cleared()
+            if self._session is not None:
+                self._draw_wire_edit_overlay()
 
     @property
     def preview(self) -> SelectPreview:
