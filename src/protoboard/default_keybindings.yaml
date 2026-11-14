@@ -33,3 +33,6 @@ defaults:
     action.insulate: "I"
     action.side_top: "T"
     action.side_bottom: "B"
+    action.side_toggle: "F"
+    action.back: "Backspace"
+    action.altback: "Alt+Backspace"

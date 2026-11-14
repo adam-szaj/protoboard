@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Route wire tool — click-click-...-Enter/Escape to finish a multi-segment wire."""
+"""Interactive routing session with per-click routing, backtracking and vias."""
 
 from __future__ import annotations
 
@@ -8,6 +8,12 @@ from typing import TYPE_CHECKING
 
 import structlog
 
+from protoboard.controller.editing.interactive_route import (
+    InteractiveRoutePlanner,
+    RouteLeg,
+    pin_positions,
+    route_wires,
+)
 from protoboard.controller.ports import LEFT_BUTTON, StatusEvent
 from protoboard.controller.tools.base import ControllerTool
 from protoboard.domain.components.resolution import resolve_instance_definition
@@ -24,7 +30,6 @@ if TYPE_CHECKING:
     from protoboard.controller.ports import PointerInput
     from protoboard.controller.tools.base import _ViewProto
     from protoboard.controller.tools.route_preview import RoutePreview
-    from protoboard.domain.layout.drag_analysis import DragAnalysis
 
 _log = structlog.get_logger(__name__)
 
@@ -41,11 +46,13 @@ ACT_CANCEL = "global.action.cancel"
 ACT_INSULATE = "route-tool.action.insulate"
 ACT_SIDE_TOP = "route-tool.action.side_top"
 ACT_SIDE_BOTTOM = "route-tool.action.side_bottom"
-_ROUTE_CONFLICT_MESSAGE = "Cannot route: wire crosses a pad of another net"
+ACT_SIDE_TOGGLE = "route-tool.action.side_toggle"
+ACT_BACK = "route-tool.action.back"
+ACT_ALTBACK = "route-tool.action.altback"
 
 
 class RouteTool(ControllerTool):
-    """Multi-segment wire routing: click to add points, Enter/Esc to commit.
+    """Route through clicked pads; confirm commits and cancel discards the session.
 
     Net-aware throughout: every commit goes through
     ``resolve_wire_nets`` and the only dialog the user ever sees is the
@@ -66,11 +73,15 @@ class RouteTool(ControllerTool):
         set_insulated: Callable[[bool], None] | None = None,
         set_side: Callable[[str], None] | None = None,
         update_status: Callable[[bool, str], None] | None = None,
+        cost_model: RoutingCostModel | None = None,
     ) -> None:
         super().__init__()
         self._insulated = insulated
         self._side = side
         self._points: list[Point] = []
+        self._legs: list[RouteLeg] = []
+        self._start_side = side
+        self._cost_model = cost_model if cost_model is not None else RoutingCostModel()
         # Transient overlay (committed segments, live segment, hints, dim)
         # behind the semantic preview seam.  An injected preview (tests)
         # survives re-activation; the default Qt one binds the current view's
@@ -142,13 +153,33 @@ class RouteTool(ControllerTool):
             return True  # consume event, block routing
         snapped = self._route_view.snap(pt)
 
-        if len(self._points) == 1:
-            self._show_routing_hints(snapped)
-        # Turn the live segment into a committed segment.
-        if len(self._points) >= 1:
-            self.preview.clear_live()
-            self.preview.add_segment(self._points[-1], snapped)
+        if self._points:
+            if snapped == self._points[-1]:
+                return True
+            leg = InteractiveRoutePlanner(
+                self._session, self._session.routing_net_id
+            ).plan(
+                self._points[-1],
+                snapped,
+                current=self._legs[-1].path[-1][1] if self._legs else self._start_side,
+                preferred=self._side,
+                insulated=self._insulated,
+                cost_model=self._cost_model,
+            )
+            if leg is None:
+                self._route_view.notify_status(
+                    StatusEvent(
+                        "route.no_path",
+                        {"text": "Cannot route: no safe path", "timeout_ms": 3000},
+                    )
+                )
+                return True
+            self._legs.append(leg)
+        else:
+            self._start_side = self._side
         self._points.append(snapped)
+        self._redraw_segments()
+        self._sync_route_net()
         if len(self._points) == 1:
             _log.debug(
                 "route.started",
@@ -156,7 +187,7 @@ class RouteTool(ControllerTool):
                 insulated=self._insulated,
                 side=self._side,
             )
-            self._highlight_start_net(snapped)
+            self._show_routing_hints(snapped)
         # Immediately show live segment from new point to current cursor.
         self.preview.show_live(snapped, snapped)
         return True
@@ -197,6 +228,22 @@ class RouteTool(ControllerTool):
         if self._update_status_callback is not None:
             self._update_status_callback(self._insulated, self._side)
 
+    def key_actions(self) -> dict[str, str | None]:
+        return dict.fromkeys(
+            (
+                ACT_INSULATE,
+                ACT_SIDE_TOP,
+                ACT_SIDE_BOTTOM,
+                ACT_SIDE_TOGGLE,
+                ACT_BACK,
+                ACT_ALTBACK,
+            )
+        )
+
+    def key_claims(self) -> tuple[tuple[str, Callable[[], bool]], ...]:
+        # Keep application shortcuts from consuming route options and backtracking.
+        return tuple((action_id, lambda: True) for action_id in self.key_actions())
+
     def command_table(self) -> dict[str, Callable[[], object]]:
         """``action_id -> command`` — the data ``EditController.dispatch_tool_
         command`` runs (the GUI subclass's ``on_key`` resolves a key to one of
@@ -207,6 +254,9 @@ class RouteTool(ControllerTool):
             ACT_INSULATE: self._key_toggle_insulated,
             ACT_SIDE_TOP: self._key_side_top,
             ACT_SIDE_BOTTOM: self._key_side_bottom,
+            ACT_SIDE_TOGGLE: self._key_side_toggle,
+            ACT_BACK: self._back,
+            ACT_ALTBACK: self._back_to_pin,
         }
 
     def _key_commit(self) -> bool:
@@ -223,17 +273,7 @@ class RouteTool(ControllerTool):
         return not self.has_pending_op()
 
     def commit_op(self) -> bool:
-        decision = self._route_conflict()
-        if decision is not None and decision.is_hard:
-            self._route_view.notify_status(
-                StatusEvent(
-                    "route.conflict",
-                    {"text": _ROUTE_CONFLICT_MESSAGE, "timeout_ms": 3000},
-                )
-            )
-            return False  # park — stay armed, points intact, wire not added
-        self._commit()  # already stays in routing
-        return True
+        return self._commit()
 
     def cancel_op(self) -> bool:
         had = self.has_pending_op()
@@ -241,62 +281,59 @@ class RouteTool(ControllerTool):
         return had
 
     def can_commit(self) -> bool:
-        return self._route_conflict() is None
+        return bool(self._legs)
 
-    def _route_conflict(self) -> DragAnalysis | None:
-        """Classify the candidate route (``self._points``) for a HARD conflict.
+    def _back(self) -> bool:
+        if not self._points:
+            return False
+        if not self._legs:
+            self._cancel()
+            return True
+        self._legs.pop()
+        self._points.pop()
+        self._sync_route_net()
+        self._redraw_segments()
+        self.preview.show_live(self._points[-1], self._points[-1])
+        return True
 
-        Scoped to mid-path segment-on-alien-pad this round (wire-vs-wire
-        same-side crossing is deferred — see docs/todo.md). Wraps the
-        candidate points as a temp ``Wire`` (this tool's side + insulation)
-        and reuses ``find_wires_crossing_pads``'s pad/net geometry; a
-        different-net pad hit maps to a HARD ``DragAnalysis`` driving
-        the commit park.
+    def _back_to_pin(self) -> bool:
+        if not self._legs:
+            return self._back()
+        pins = pin_positions(self._session)
+        endpoint = self._points[-1]
+        leaving_endpoint = True
+        # Exclude the current endpoint: altback at a pin goes to the previous pin.
+        for i in range(len(self._legs) - 1, -1, -1):
+            path = self._legs[i].path
+            for j in range(len(path) - 2, -1, -1):
+                point, _ = path[j]
+                if leaving_endpoint and point == endpoint:
+                    continue
+                leaving_endpoint = False
+                if point not in pins:
+                    continue
+                insulated = self._legs[i].insulated
+                self._legs = self._legs[:i]
+                self._points = self._points[: i + 1]
+                if j > 0 and point != path[0][0]:
+                    self._legs.append(RouteLeg(path[: j + 1], insulated))
+                    self._points.append(point)
+                self._sync_route_net()
+                self._redraw_segments()
+                self.preview.show_live(point, point)
+                return True
+        while self._legs:
+            self._back()
+        return True
 
-        The two *terminal endpoints* are exempt: they are the intended contact
-        points of the route, and their net implications — silent net creation /
-        extension, or the NetMergeDialog for two distinct nets — are resolved
-        by ``resolve_wire_nets`` inside ``add_wire``, not by this gate.
-        """
-        from typing import cast
-
-        from protoboard.domain.layout.drag_analysis import (
-            DragAnalysis,
-            DragReason,
-            DragReasonCode,
-            DragSeverity,
-        )
-        from protoboard.domain.layout.pad_conflict import find_wires_crossing_pads
-        from protoboard.domain.layout.wire import Wire
-        from protoboard.geometry import rounded_point
-        from protoboard.types import Side
-
-        if len(self._points) < 2:
-            return None
-        candidate = Wire(
-            id=uuid.uuid4(),
-            path=list(self._points),
-            insulated=self._insulated,
-            side=cast("Side", self._side),
-        )
-        endpoints = {
-            rounded_point(p, digits=4) for p in (self._points[0], self._points[-1])
-        }
-        hits = find_wires_crossing_pads(
-            wires=[candidate],
-            moved_comp_ids=set(),
-            layout_placements=self._session.layout.placements,
-            instances=self._session.instances,
-            components=self._session.components,
-            schematic=self._session.schematic,
-            ignored_pad_keys=endpoints,
-        )
-        if not hits:
-            return None
-        return DragAnalysis(
-            severity=DragSeverity.HARD,
-            reasons=(DragReason(DragReasonCode.ROUTE_ALIEN_PAD_CROSSING),),
-        )
+    def _redraw_segments(self) -> None:
+        self.preview.clear_segments()
+        self.preview.clear_live()
+        self.preview.clear_hints()
+        for leg in self._legs:
+            for (a, side), (b, _) in zip(leg.path, leg.path[1:]):
+                if a != b:
+                    self.preview.add_segment(a, b, side=side)
 
     def _key_toggle_insulated(self) -> bool:
         self._set_insulated(not self._insulated)
@@ -310,46 +347,31 @@ class RouteTool(ControllerTool):
         self._set_side("bottom")
         return True
 
+    def _key_side_toggle(self) -> bool:
+        self._set_side("bottom" if self._side == "top" else "top")
+        return True
+
     # ------------------------------------------------------------------
 
-    def _commit(self) -> None:
-        """Commit the drawn path as a wire via the controller.
-
-        The tool owns the interaction/presentation shell (routing-net highlight,
-        preview overlays, the ``< 2 points`` guard); the controller does the
-        net-aware wire build + resolution and returns the new wire id, or None on
-        a too-short path or a rejected net-merge.  The injected ``_merge_prompt``
-        (Qt dialog in production) carries the merge decision through.
-        """
-        self._session.set_routing_net(None)
-        self._clear_route_highlight()
-        if len(self._points) < 2:
+    def _commit(self) -> bool:
+        """Confirm every pin-to-pin conductor together, retaining a rejected route."""
+        if not self._legs:
             self._cancel()
-            return
-
-        path = list(self._points)
-        wire_id = self._session.edit_controller.add_wire(
-            path,
-            insulated=self._insulated,
-            side=self._side,
-            merge_prompt=self._merge_prompt,
-        )
-        if wire_id is None:
-            _log.debug("route.cancelled", reason="net_merge_rejected")
-            self._cancel()
-            return
-
-        # Tear the transient route preview down now that the wire is committed.
-        self._points.clear()
-        self.preview.clear_segments()
-        self.preview.clear_live()
-        self.preview.clear_hints()
-        _log.info("route.committed", wire_id=str(wire_id))
+            return True
+        wires = route_wires(self._legs, pin_positions(self._session))
+        if not self._session.edit_controller.add_route(
+            wires, merge_prompt=self._merge_prompt
+        ):
+            return False
+        self._cancel()
+        _log.info("route.committed", wires=len(wires))
+        return True
 
     def _cancel(self) -> None:
         # Clear state first so on_scene_cleared() (triggered by refresh below)
         # sees empty _points and does not try to redraw deleted C++ objects.
         self._points.clear()
+        self._legs.clear()
         self.preview.clear_segments()
         self.preview.clear_live()
         self.preview.clear_hints()
@@ -367,7 +389,7 @@ class RouteTool(ControllerTool):
             components=session.components,
             instances=session.instances,
         )
-        source_node = graph.node_for_pad(source, "top")
+        source_node = graph.node_for_pad(source, self._side)
         if source_node is None:
             return
         targets: list[Point] = []
@@ -420,37 +442,42 @@ class RouteTool(ControllerTool):
             graph=graph,
             source=source,
             targets=targets,
-            side="top",
-            cost_model=RoutingCostModel(),
+            side=self._side,
+            cost_model=self._cost_model,
             k=3,
             active_net_id=self._session.routing_net_id,
         )
         _log.debug("route.hints", paths_found=len(results), targets=len(targets))
         self.preview.show_hints(results)
 
-    def _highlight_start_net(self, source: Point) -> None:
-        """Mark the net of the starting pad as the active routing net.
+    def _sync_route_net(self) -> None:
+        """Use the first existing net touched by the retained clicks."""
+        endpoints = [(self._points[0], self._start_side)] + [
+            leg.path[-1] for leg in self._legs
+        ]
+        net_id = next(
+            (
+                nid
+                for point, side in endpoints
+                if (nid := self._net_at(point, side)) is not None
+            ),
+            None,
+        )
+        if net_id != self._session.routing_net_id:
+            self._clear_route_highlight()
+            self._session.set_routing_net(net_id)
+        self._set_route_highlight(net_id=net_id)
 
-        BoardView unions this with whatever HighlightStack is showing, so a
-        user-pinned persistent highlight on a different net stays visible.
-        Also pushes a transient highlight entry that adds the
-        route-active visual treatment: stronger dim on unrelated items,
-        semi-transparent routed components (so the user can see pin
-        geometry hidden under SVG bodies), and a background dim overlay.
-        """
+    def _net_at(self, source: Point, side: str) -> uuid.UUID | None:
+        """Resolve a pin or existing conductor at a retained route endpoint."""
         graph = self._session.connectivity_graph()
-        source_node = graph.node_for_pad(source, self._side)
+        source_node = graph.node_for_pad(source, side)
         if source_node is None:
-            self._set_route_highlight(net_id=None)
-            return
+            return None
         for ref, net in self._session.schematic.pin_net_map().items():
             if graph.node_for_pin(ref) == source_node:
-                self._session.set_routing_net(net.id)
-                self._set_route_highlight(net_id=net.id)
-                return
-        # Start pad isn't on any pin → orphan route.  Still want the
-        # dim+overlay treatment, just without a netted highlight.
-        self._set_route_highlight(net_id=None)
+                return net.id
+        return None
 
     # ------------------------------------------------------------------
     # Route-active visual treatment (Etap 2 + 3)
@@ -500,10 +527,7 @@ class RouteTool(ControllerTool):
         # then the tool re-renders from its own state (_points is tool state).
         self.preview.on_scene_cleared()
 
-        # Redraw committed segments from stored point sequence.
-        if len(self._points) >= 2:
-            for i in range(len(self._points) - 1):
-                self.preview.add_segment(self._points[i], self._points[i + 1])
+        self._redraw_segments()
         # Live line is NOT redrawn here — it will be recreated on the next
         # mouseMoveEvent via on_move() → show_live().
         # Re-add the background dim overlay if a route is in flight; the

@@ -172,7 +172,9 @@ class RouteTool(
         if not self._preview_injected:
             from protoboard.gui.tools.route_preview import QtRoutePreview
 
-            self._preview = QtRoutePreview(gui_view.scene, _theme_fn(self))
+            self._preview = QtRoutePreview(
+                gui_view.scene, _theme_fn(self), lambda: gui_view.camera_side
+            )
         if not self._merge_prompt_injected:
             from protoboard.gui.wire_net_resolver import qt_net_merge_prompt
 

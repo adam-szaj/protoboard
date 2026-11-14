@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 class RoutePreview(Protocol):
     """What RouteTool shows while a wire is being pulled."""
 
-    def add_segment(self, a: Point, b: Point) -> None:
+    def add_segment(self, a: Point, b: Point, *, side: str) -> None:
         """Append one committed (clicked) segment to the preview polyline."""
         ...
 

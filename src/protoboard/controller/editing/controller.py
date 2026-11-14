@@ -746,6 +746,24 @@ class EditController:
         self._execute(cast("Command[ComponentState]", cmd))
         return wire.id
 
+    def add_route(
+        self, wires: Sequence[Wire], *, merge_prompt: NetMergePrompt | None = None
+    ) -> bool:
+        """Commit an interactive routing session as one undoable operation."""
+
+        def prepare(state: ComponentState, cmd: AddWireWithNetsCommand) -> bool:
+            context = cast("EditingContext", state)
+            context.invalidate_graph()
+            return resolve_wire_nets(context, cmd.wire, cmd, merge_prompt)
+
+        ran = self._execute_batch(
+            [AddWireWithNetsCommand(wire=wire, prepare=prepare) for wire in wires],
+            description="Route wires",
+        )
+        # A rejected merge rolls the macro back without emitting a change hook.
+        self._state.invalidate_graph()
+        return ran
+
     def set_wires_insulated(
         self, wire_ids: Iterable[uuid.UUID], *, insulated: bool
     ) -> None:

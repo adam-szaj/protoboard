@@ -563,25 +563,29 @@ class TestRouteConflictGate:
             for ref in net.pins
         )
 
-    def test_bare_route_crossing_alien_pad_midpath_refuses(
+    def test_distant_bare_route_detours_around_alien_pin(
         self, session: EditorSession
     ) -> None:
-        # What the gate is actually for: a bare wire whose BODY passes over a
-        # pad of another net (here: net-A wire over comp2's unconnected pad).
+        # A distant click now autoroutes instead of parking an unsafe straight line.
         view = _headless(session)
-        _comp1, _comp2, tool = self._netted_comp1_plus_unconnected_comp2(view)
+        _comp1, comp2, tool = self._netted_comp1_plus_unconnected_comp2(view)
 
-        # Straight bare route from comp1's netted pad across comp2's
-        # unconnected pad at (2.5, 0.5) to an empty hole at (4.5, 0.5).
+        # The straight line would touch comp2's unconnected pin.
         tool.on_press(pointer(0.5, 0.5))
         tool.on_press(pointer(4.5, 0.5))
 
-        assert tool.can_commit() is False
+        assert tool.can_commit() is True
+        assert all(point != Point(2.5, 0.5) for point, _ in tool._legs[0].path)
 
         added_before = len(session.layout.wires)
-        assert tool.commit_op() is False
-        assert len(session.layout.wires) == added_before  # not committed
-        assert tool.has_pending_op()  # stays armed, points intact
+        assert tool.commit_op() is True
+        assert len(session.layout.wires) == added_before + 1
+        assert not tool.has_pending_op()
+        assert all(
+            ref.component_id != comp2.id
+            for net in session.schematic.nets.values()
+            for ref in net.pins
+        )
         assert view.active_tool is tool
 
     def test_clean_route_commits(self, session: EditorSession) -> None:
@@ -616,21 +620,22 @@ class TestRouteConflictGate:
         assert not tool.has_pending_op()
         assert view.active_tool is tool
 
-    def test_midpath_crossing_refuses_via_enter_key(
+    def test_distant_route_detour_commits_via_enter_key(
         self, session: EditorSession
     ) -> None:
-        # The mid-path gate through the real Enter dispatch.
+        # Confirm the safe generated route through the real Enter dispatch.
         view = _headless(session)
         _comp1, _comp2, tool = self._netted_comp1_plus_unconnected_comp2(view)
 
         tool.on_press(pointer(0.5, 0.5))
-        tool.on_press(pointer(4.5, 0.5))  # body crosses comp2's pad at (2.5, 0.5)
+        tool.on_press(pointer(4.5, 0.5))
+        assert all(point != Point(2.5, 0.5) for point, _ in tool._legs[0].path)
 
         added_before = len(session.layout.wires)
         tool.on_key(key_inp(Qt.Key.Key_Return))  # real Enter dispatch
 
-        assert len(session.layout.wires) == added_before  # gate fired, not committed
-        assert tool.has_pending_op()  # stays armed, points intact
+        assert len(session.layout.wires) == added_before + 1
+        assert not tool.has_pending_op()
         assert view.active_tool is tool
 
     def test_clean_route_commits_via_enter_key(self, session: EditorSession) -> None:

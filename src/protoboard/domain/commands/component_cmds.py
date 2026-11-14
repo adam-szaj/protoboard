@@ -9,6 +9,7 @@ without creating a hard dependency on the GUI layer.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
@@ -16,6 +17,7 @@ import structlog
 
 from protoboard.domain.commands.base import (
     Command,
+    CommandRejectedError,
     ComponentState,
     ConditionalCommand,
     SchematicState,
@@ -459,6 +461,10 @@ class AddWireWithNetsCommand(Command[ComponentState]):
     """
 
     wire: Wire
+    # Multi-wire sessions resolve each leg after earlier legs have been applied.
+    prepare: Callable[[ComponentState, AddWireWithNetsCommand], bool] | None = field(
+        default=None, repr=False
+    )
     # net_id → Net before mutation (None = net did not exist yet)
     _nets_before: dict[uuid.UUID, Net | None] = field(
         default_factory=dict, init=False, repr=False
@@ -493,6 +499,9 @@ class AddWireWithNetsCommand(Command[ComponentState]):
         self._nets_after[net_id] = after
 
     def apply(self, state: ComponentState) -> None:
+        if self._first_apply and self.prepare is not None:
+            if not self.prepare(state, self):
+                raise CommandRejectedError("Route net merge rejected")
         self.wire, self._knots_resolved, new_splits, new_collapses = (
             _prepare_wire_for_add(
                 state,

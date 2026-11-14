@@ -45,9 +45,11 @@ class QtRoutePreview:
         self,
         scene: Callable[[], QGraphicsScene],
         theme: Callable[[], Theme],
+        camera_side: Callable[[], str] = lambda: "top",
     ) -> None:
         self._scene = scene
         self._theme = theme
+        self._camera_side = camera_side
         self._segments: list[QGraphicsLineItem] = []
         self._live: QGraphicsLineItem | None = None
         self._hints: list[QGraphicsLineItem] = []
@@ -55,8 +57,11 @@ class QtRoutePreview:
 
     # -- committed segments ---------------------------------------------------
 
-    def add_segment(self, a: Point, b: Point) -> None:
-        self._segments.append(self._add_line(a, b, dashed=False))
+    def add_segment(self, a: Point, b: Point, *, side: str) -> None:
+        line = self._add_line(a, b, dashed=False)
+        if side != self._camera_side():
+            line.setOpacity(self._theme().wire_back_alpha)
+        self._segments.append(line)
 
     def clear_segments(self) -> None:
         remove_scene_items(self._scene(), self._segments)
@@ -125,5 +130,6 @@ class QtRoutePreview:
             pen.setStyle(Qt.PenStyle.DashLine)
         line = QGraphicsLineItem(a.x, a.y, b.x, b.y)
         line.setPen(pen)
+        line.setZValue(20.0)
         self._scene().addItem(line)
         return line
