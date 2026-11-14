@@ -39,6 +39,7 @@ from PySide6.QtGui import (  # noqa: E402
     QWheelEvent,
 )
 from PySide6.QtWidgets import (  # noqa: E402
+    QGraphicsItem,
     QGraphicsRectItem,
     QGraphicsScene,
     QGraphicsTextItem,
@@ -377,6 +378,11 @@ class BoardView(QGraphicsView):
         for item in self._scene.items():
             n_items += 1
             if isinstance(item, (QGraphicsTextItem, QGraphicsRectItem)):
+                if (
+                    not item.flags()
+                    & QGraphicsItem.GraphicsItemFlag.ItemIgnoresTransformations
+                ):
+                    continue
                 if isinstance(item, QGraphicsRectItem) and item.data(0) != "label_bg":
                     continue
                 if item.isVisible() != show:

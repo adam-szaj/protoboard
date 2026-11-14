@@ -6,10 +6,12 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from PySide6.QtWidgets import QGraphicsTextItem
+from PySide6.QtCore import QPointF
+from PySide6.QtWidgets import QGraphicsItem, QGraphicsPathItem, QGraphicsTextItem
 from pytestqt.qtbot import QtBot
 
 from protoboard.controller.view_options.layers import LayerVisibility
+from protoboard.controller.view_options.theme import DEFAULT_THEME
 from protoboard.domain.axis_labels_settings import (
     AxisLabelFormat,
     AxisLabelSettings,
@@ -18,6 +20,7 @@ from protoboard.domain.board.board import Board
 from protoboard.domain.board.boxes import BoardGrid, PadAtom, SizePolicy
 from protoboard.domain.board.pads import PadLayers
 from protoboard.gui.board_view import BoardView
+from protoboard.gui.renderers.axis_labels_renderer import render_axis_labels
 from protoboard.gui.session import EditorSession
 from protoboard.services.library.loader import load_library
 
@@ -59,6 +62,93 @@ def _text_items(bv: BoardView) -> list[str]:
 
 
 class TestAxisLabelsRender:
+    def test_background_surrounds_board_and_contains_long_labels(
+        self, view: tuple[BoardView, EditorSession]
+    ) -> None:
+        bv, _ = view
+        items = render_axis_labels(
+            bv.scene(),
+            _perfboard(rows=120, cols=120),
+            AxisLabelSettings(
+                columns=AxisLabelFormat.NUMERIC_1, rows=AxisLabelFormat.NUMERIC_1
+            ),
+            theme=DEFAULT_THEME,
+            alpha=1.0,
+        )
+        band = items[0]
+        assert isinstance(band, QGraphicsPathItem)
+        assert not band.path().contains(QPointF(60, 60))
+        for point in (
+            QPointF(-0.5, 60),
+            QPointF(120.5, 60),
+            QPointF(60, -0.5),
+            QPointF(60, 120.5),
+        ):
+            assert band.path().contains(point)
+        for item in items[1:]:
+            rect = item.sceneBoundingRect()
+            assert rect.width() <= 0.8 + 1e-6
+            assert rect.height() <= 0.8 + 1e-6
+            assert band.path().contains(rect)
+
+    def test_axis_labels_remain_visible_below_overlay_zoom_threshold(
+        self, view: tuple[BoardView, EditorSession]
+    ) -> None:
+        bv, _ = view
+        bv.refresh()
+        bv.scale(0.001, 0.001)
+        bv.apply_label_visibility()
+        assert all(
+            it.isVisible()
+            for it in bv.scene().items()
+            if isinstance(it, QGraphicsTextItem)
+        )
+
+    @pytest.mark.parametrize("columns", [False, True])
+    def test_labels_fit_and_center_on_pad_lines(
+        self, view: tuple[BoardView, EditorSession], columns: bool
+    ) -> None:
+        bv, sess = view
+        sess.axis_label_settings = AxisLabelSettings(
+            columns=AxisLabelFormat.NUMERIC_1 if columns else AxisLabelFormat.DISABLED,
+            rows=AxisLabelFormat.DISABLED if columns else AxisLabelFormat.NUMERIC_1,
+        )
+        bv.refresh()
+        labels = [it for it in bv.scene().items() if isinstance(it, QGraphicsTextItem)]
+        assert max(
+            max(label.sceneBoundingRect().width(), label.sceneBoundingRect().height())
+            for label in labels
+        ) == pytest.approx(0.8 * 2 / 3)
+        for label in labels:
+            rect = label.sceneBoundingRect()
+            expected = int(label.toPlainText()) - 0.5
+            actual = rect.center().x() if columns else rect.center().y()
+            assert actual == pytest.approx(expected)
+            assert rect.width() <= 0.8 + 1e-6
+            assert rect.height() <= 0.8 + 1e-6
+            assert (
+                not label.flags()
+                & QGraphicsItem.GraphicsItemFlag.ItemIgnoresTransformations
+            )
+
+    def test_label_screen_size_scales_with_zoom(
+        self, view: tuple[BoardView, EditorSession]
+    ) -> None:
+        bv, _ = view
+        bv.refresh()
+        label = next(
+            it for it in bv.scene().items() if isinstance(it, QGraphicsTextItem)
+        )
+        before = label.deviceTransform(bv.viewportTransform()).mapRect(
+            label.boundingRect()
+        )
+        bv.zoom_by(1.5)
+        after = label.deviceTransform(bv.viewportTransform()).mapRect(
+            label.boundingRect()
+        )
+        assert after.width() / before.width() == pytest.approx(1.5)
+        assert after.height() / before.height() == pytest.approx(1.5)
+
     def test_no_labels_when_both_disabled(
         self, view: tuple[BoardView, EditorSession]
     ) -> None:

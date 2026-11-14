@@ -120,7 +120,7 @@ class Theme:
 
     # Axis labels (column/row indices rendered around the board).  They sit
     # over the surrounding canvas, not over the board itself, so they reuse
-    # ``board_bg`` for their background pill rather than ``label_bg_color``.
+    # ``board_bg`` for their surrounding band rather than ``label_bg_color``.
     axis_label_color: str = "#FFFFFFFF"
 
     # Component lead lines (wire between pins and body)

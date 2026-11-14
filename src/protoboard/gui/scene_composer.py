@@ -538,7 +538,6 @@ class SceneComposer:
                     session.axis_label_settings,
                     theme=theme,
                     alpha=layers.alpha_for_axis_labels(),
-                    view_scale=GRID_PX,
                 )
             )
         self._overlay_items = new_overlays
