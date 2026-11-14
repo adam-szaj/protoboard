@@ -361,7 +361,9 @@ class RouteTool(ControllerTool):
             return True
         wires = route_wires(self._legs, pin_positions(self._session))
         if not self._session.edit_controller.add_route(
-            wires, merge_prompt=self._merge_prompt
+            wires,
+            terminal_wire_pin=self._points[-1] not in pin_positions(self._session),
+            merge_prompt=self._merge_prompt,
         ):
             return False
         self._cancel()

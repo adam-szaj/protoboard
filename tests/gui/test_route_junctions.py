@@ -3,12 +3,12 @@
 
 import pytest
 
-from protoboard.domain.layout.knot import JointKnot
+from protoboard.domain.layout.knot import JointKnot, WirePinKnot
 from protoboard.domain.layout.wire import Fragment
 from protoboard.geometry import Point
 from protoboard.gui.tools.gui_tools import RouteTool
 from tests.gui.input_helpers import pointer
-from tests.unit.test_add_wire_endpoint_merge import _place_pin_at
+from tests.unit.test_add_wire_endpoint_merge import _net_with, _place_pin_at
 
 
 def _through_wire(session, insulated, side, sparse=False):
@@ -31,7 +31,7 @@ def _assert_hub(session, point, degree):
     hubs = [
         knot
         for knot in session.layout.knots.values()
-        if isinstance(knot, JointKnot) and knot.position == point
+        if isinstance(knot, (JointKnot, WirePinKnot)) and knot.position == point
     ]
     assert len(hubs) == 1
     assert len(hubs[0].wire_ids) == degree
@@ -192,3 +192,107 @@ def test_cancel_leaves_original_wire_and_topology_intact(board_view, session) ->
     assert list(session.layout.wires) == [original]
     assert original.path == [Point(0.5, 0.5), Point(4.5, 0.5)]
     assert session.layout.knots == knots
+
+
+@pytest.mark.parametrize("side", ["top", "bottom"])
+@pytest.mark.parametrize("insulated", [False, True])
+def test_commit_creates_terminal_wire_pin_and_roundtrips(
+    board_view, session, side, insulated
+) -> None:
+    start, end = Point(0.5, 0.5), Point(1.5, 0.5)
+    pin = _place_pin_at(session, "J1", start)
+    _net_with(session, "signal", (pin, 1))
+    session.invalidate_graph()
+    tool = RouteTool(insulated=insulated, side=side)
+    board_view.set_tool(tool)
+    for point in (start, end):
+        tool.on_press(pointer(point.x, point.y))
+    assert not any(isinstance(k, WirePinKnot) for k in session.layout.knots.values())
+    assert tool.commit_op()
+    wire = session.layout.wires[-1]
+    terminal = session.layout.knots[wire.b.id]
+    assert isinstance(terminal, WirePinKnot)
+    assert terminal.position == end
+    assert terminal.net_id == session.cached_wire_net_map()[wire.id]
+    for _ in range(2):
+        assert session.edit_controller.undo()
+        assert not session.layout.wires
+        assert terminal.id not in session.layout.knots
+        assert session.edit_controller.redo()
+        restored = session.layout.knots[terminal.id]
+        assert isinstance(restored, WirePinKnot)
+        assert restored.net_id == terminal.net_id
+
+
+def test_commit_on_existing_wire_creates_wire_pin_at_hub(board_view, session) -> None:
+    original = _through_wire(session, True, "bottom")
+    tool = RouteTool(insulated=True)
+    board_view.set_tool(tool)
+    tool.on_press(pointer(2.5, 1.5))
+    tool.on_press(pointer(2.5, 0.5))
+    assert tool.commit_op()
+    terminals = [k for k in session.layout.knots.values() if isinstance(k, WirePinKnot)]
+    assert len(terminals) == 1
+    assert terminals[0].position == Point(2.5, 0.5)
+    assert len(terminals[0].wire_ids) == 3
+    for _ in range(2):
+        assert session.edit_controller.undo()
+        assert list(session.layout.wires) == [original]
+        assert not any(
+            isinstance(k, WirePinKnot) for k in session.layout.knots.values()
+        )
+        assert session.edit_controller.redo()
+        assert isinstance(session.layout.knots[terminals[0].id], WirePinKnot)
+
+
+def test_commit_on_component_pin_does_not_create_wire_pin(board_view, session) -> None:
+    _place_pin_at(session, "J1", Point(1.5, 0.5))
+    session.invalidate_graph()
+    tool = RouteTool()
+    board_view.set_tool(tool)
+    tool.on_press(pointer(0.5, 0.5))
+    tool.on_press(pointer(1.5, 0.5))
+    assert tool.commit_op()
+    assert not any(isinstance(k, WirePinKnot) for k in session.layout.knots.values())
+
+
+def test_orphan_autoroute_creates_only_last_clicked_wire_pin(
+    board_view, session
+) -> None:
+    tool = RouteTool(insulated=True)
+    board_view.set_tool(tool)
+    for x, y in [(0.5, 0.5), (0.5, 3.5), (1.5, 3.5)]:
+        tool.on_press(pointer(x, y))
+    tool.command_table()["route-tool.action.back"]()
+    assert tool.commit_op()
+    terminals = [k for k in session.layout.knots.values() if isinstance(k, WirePinKnot)]
+    assert len(terminals) == 1
+    assert terminals[0].position == Point(0.5, 3.5)
+    assert terminals[0].net_id is None
+    assert session.edit_controller.undo()
+    assert not session.layout.wires
+    assert not session.layout.knots
+    assert session.edit_controller.redo()
+    assert isinstance(session.layout.knots[terminals[0].id], WirePinKnot)
+
+
+def test_routing_to_existing_wire_pin_preserves_it(board_view, session) -> None:
+    tool = RouteTool()
+    board_view.set_tool(tool)
+    for x, y in [(0.5, 0.5), (1.5, 0.5)]:
+        tool.on_press(pointer(x, y))
+    assert tool.commit_op()
+    original = next(
+        k for k in session.layout.knots.values() if isinstance(k, WirePinKnot)
+    )
+    for x, y in [(1.5, 1.5), (1.5, 0.5)]:
+        tool.on_press(pointer(x, y))
+    assert tool.commit_op()
+    terminals = [k for k in session.layout.knots.values() if isinstance(k, WirePinKnot)]
+    assert len(terminals) == 1
+    assert terminals[0].id == original.id
+    assert len(terminals[0].wire_ids) == 2
+    assert session.edit_controller.undo()
+    assert session.layout.knots[original.id].wire_ids == original.wire_ids
+    assert session.edit_controller.redo()
+    assert len(session.layout.knots[original.id].wire_ids) == 2

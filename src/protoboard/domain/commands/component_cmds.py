@@ -463,6 +463,9 @@ class AddWireWithNetsCommand(Command[ComponentState]):
     """
 
     wire: Wire
+    # Interactive confirmation promotes the final pad to a persistent terminal.
+    terminal_wire_pin: bool = False
+    _terminal_joint: JointKnot | None = field(default=None, init=False, repr=False)
     # Multi-wire sessions resolve each leg after earlier legs have been applied.
     prepare: Callable[[ComponentState, AddWireWithNetsCommand], bool] | None = field(
         default=None, repr=False
@@ -521,18 +524,30 @@ class AddWireWithNetsCommand(Command[ComponentState]):
         if new_collapses and not self._collapses:
             self._collapses = new_collapses
         if self._first_apply:
-            # Net mutations already applied by resolver — nothing more to do.
+            # Net mutations were already applied by the resolver.
             self._first_apply = False
-            return
-        # Redo path: re-apply recorded net mutations.
-        schematic = getattr(state, "schematic")  # EditorSession always has this
-        for net_id, net_after in self._nets_after.items():
-            if net_after is None:
-                schematic.nets.pop(net_id, None)
-            else:
-                schematic.nets[net_id] = net_after
+        else:
+            # Redo path: re-apply recorded net mutations.
+            schematic = getattr(state, "schematic")
+            for net_id, net_after in self._nets_after.items():
+                if net_after is None:
+                    schematic.nets.pop(net_id, None)
+                else:
+                    schematic.nets[net_id] = net_after
+        if self.terminal_wire_pin and self.wire.b is not None:
+            knot = state.layout.knots[self.wire.b.id]
+            if isinstance(knot, JointKnot):
+                self._terminal_joint = knot
+                state.layout.knots[knot.id] = WirePinKnot(
+                    id=knot.id,
+                    position=knot.position,
+                    net_id=_wire_intended_net(state, self.wire),
+                    wire_ids=knot.wire_ids,
+                )
 
     def revert(self, state: ComponentState) -> None:
+        if self._terminal_joint is not None:
+            state.layout.knots[self._terminal_joint.id] = self._terminal_joint
         for collapse_record in reversed(self._collapses):
             restore_collapse(state.layout, collapse_record)
         if self.wire.id in state.layout.wires:

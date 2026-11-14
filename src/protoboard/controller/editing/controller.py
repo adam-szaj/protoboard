@@ -747,7 +747,11 @@ class EditController:
         return wire.id
 
     def add_route(
-        self, wires: Sequence[Wire], *, merge_prompt: NetMergePrompt | None = None
+        self,
+        wires: Sequence[Wire],
+        *,
+        terminal_wire_pin: bool = False,
+        merge_prompt: NetMergePrompt | None = None,
     ) -> bool:
         """Commit an interactive routing session as one undoable operation."""
 
@@ -757,7 +761,14 @@ class EditController:
             return resolve_wire_nets(context, cmd.wire, cmd, merge_prompt)
 
         ran = self._execute_batch(
-            [AddWireWithNetsCommand(wire=wire, prepare=prepare) for wire in wires],
+            [
+                AddWireWithNetsCommand(
+                    wire=wire,
+                    prepare=prepare,
+                    terminal_wire_pin=terminal_wire_pin and i == len(wires) - 1,
+                )
+                for i, wire in enumerate(wires)
+            ],
             description="Route wires",
         )
         # A rejected merge rolls the macro back without emitting a change hook.

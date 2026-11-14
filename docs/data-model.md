@@ -447,6 +447,12 @@ restores both layout and schematic atomically.
 **Flow:** `RouteTool._commit()` → `AddWireWithNetsCommand` →
 `resolve_wire_nets()` → `stack.execute(cmd)`.
 
+When an interactive route is confirmed, its last clicked pad automatically
+receives a `WirePinKnot` if no component pin or wire-pin exists there. The
+terminal retains the routed net and shares the endpoint hub when joining an
+existing wire. Creation is part of the same undo/redo operation as the route;
+cancelling the preview creates no terminal.
+
 ## 9. Component groups (`ComponentGroup`)
 
 ```python

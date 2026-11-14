@@ -1754,7 +1754,7 @@ def _wire_net_for_joint(
 
 
 def joint_accepts_wire(
-    knot: JointKnot,
+    knot: JointKnot | WirePinKnot,
     *,
     side: str | None,
     net_id: uuid.UUID | None,
@@ -1837,8 +1837,8 @@ def find_joint_at(
     schematic: Schematic | None = None,
     strategy: PadStrategy | None = None,
     pad_index: PadIndex | None = None,
-) -> JointKnot | None:
-    """Return an existing JointKnot at ``point`` *compatible* with the
+) -> JointKnot | WirePinKnot | None:
+    """Return an existing joint or wire-pin at ``point`` *compatible* with the
     incoming wire's ``side`` and ``net_id``.
 
     Pre-fix this returned the first JointKnot at the position regardless
@@ -1862,7 +1862,7 @@ def find_joint_at(
     """
     plated_pads: frozenset[Point] | None = None
     for knot in layout.knots.values():
-        if not isinstance(knot, JointKnot):
+        if not isinstance(knot, (JointKnot, WirePinKnot)):
             continue
         if not (
             abs(knot.position.x - point.x) < _EPS_KNOT
@@ -1905,7 +1905,7 @@ def resolve_endpoint_knot(
     """Resolve an endpoint position to (KnotRef, optional created JointKnot).
 
     Pin hit → reuse/create the singleton PinKnot for that PinRef.
-    Existing JointKnot at this position **and compatible with the
+    Existing joint or wire-pin at this position **and compatible with the
     incoming wire's ``side`` / ``net_id``** → reuse it (so two wires of
     the same net meeting at the same off-pin pad share one hub).
     Otherwise → create a fresh JointKnot at ``point``.  The created knot
