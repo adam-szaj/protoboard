@@ -359,8 +359,7 @@ class ViewCamera:
             port.center_on(Point(b.x + b.lx / 2.0, b.y + b.ly / 2.0))
         else:
             new_scene = port.map_view_to_scene(pivot)
-            new_scale = port.view_transform().a
-            port.pan_by(-((new_scene - old_scene) * new_scale))
+            port.pan_by(-port.view_transform().apply(new_scene - old_scene))
         # Zoom changed the world→viewport transform; the cached pixmap
         # was rendered for the previous mapping.  Keep the anchor so a
         # follow-up tick of the same burst can stretch-blit it instead
@@ -503,8 +502,7 @@ class ViewCamera:
             port.center_on(Point(b.x + b.lx / 2.0, b.y + b.ly / 2.0))
         else:
             new_scene = port.map_view_to_scene(pivot_vp)
-            new_scale = port.view_transform().a
-            port.pan_by(-((new_scene - old_scene) * new_scale))
+            port.pan_by(-port.view_transform().apply(new_scene - old_scene))
         # Ctrl+/- zoom: keep the anchor so successive presses paint
         # cheaply during the burst, then settle to a fresh pixmap.
         view.invalidate_bg_cache(keep_anchor=True)

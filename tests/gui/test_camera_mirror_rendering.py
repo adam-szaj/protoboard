@@ -232,6 +232,30 @@ def board_view(qtbot: QtBot) -> BoardView:
     return view
 
 
+@pytest.mark.parametrize("transform", ["normal", "mirror_h", "mirror_v", "mirror_hv"])
+@pytest.mark.parametrize("wheel", [False, True])
+@pytest.mark.parametrize("factor", [1.1, 1.0 / 1.08])
+def test_zoom_preserves_pivot(
+    board_view: BoardView, transform: str, wheel: bool, factor: float
+) -> None:
+    board_view.show()
+    board_view.setSceneRect(QRectF(-100.0, -100.0, 200.0, 200.0))
+    board_view.set_view_transform(transform)
+    board_view.centerOn(4.0, 6.0)
+    port = board_view.viewport_port
+    pivot = Point(110.0, 270.0) if wheel else port.viewport_rect().center
+    scene_point = port.map_view_to_scene(pivot)
+
+    if wheel:
+        board_view.camera._flush_wheel_zoom((120 if factor > 1 else -120, pivot))
+    else:
+        board_view.camera.zoom_by(factor)
+
+    actual = port.map_scene_to_view(scene_point)
+    assert abs(actual.x - pivot.x) <= 1.0
+    assert abs(actual.y - pivot.y) <= 1.0
+
+
 # ---------------------------------------------------------------------------
 # B. Coordinate-transform invariants
 # ---------------------------------------------------------------------------
