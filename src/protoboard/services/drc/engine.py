@@ -56,7 +56,7 @@ if TYPE_CHECKING:
     from protoboard.domain.board.pad_state import PadIndex
     from protoboard.domain.components.package.shapes import Package
     from protoboard.domain.layout.placement import ComponentPlacement
-    from protoboard.domain.layout.wire import Wire
+    from protoboard.domain.layout.wire import Fragment, Wire
 
 _log = structlog.get_logger(__name__)
 # ---------------------------------------------------------------------------
@@ -713,9 +713,10 @@ def _check_bare_wire_interior_cross(
     if len(bare) < 2:
         return []
 
-    by_side: dict[str, list[Wire]] = {}
+    by_side: dict[str, list[tuple[Wire, Fragment]]] = {}
     for w in bare:
-        by_side.setdefault(w.side, []).append(w)
+        for fragment in w.fragments:
+            by_side.setdefault(fragment.side, []).append((w, fragment))
 
     issues: list[DRCIssue] = []
     reported: set[tuple[float, float, str]] = set()
@@ -726,33 +727,35 @@ def _check_bare_wire_interior_cross(
             # checks, and the overhead vs the inner work is negligible.
             if cancel_flag is not None and cancel_flag.is_set():
                 return issues
-            wi = ws[i]
-            k_i = graph.node_for_pad(wi.path[0], side) or graph.node_for_pad(
-                wi.path[-1], side
+            wi, fi = ws[i]
+            k_i = graph.node_for_pad(fi.path[0], side) or graph.node_for_pad(
+                fi.path[-1], side
             )
             for j in range(i + 1, len(ws)):
-                wj = ws[j]
-                k_j = graph.node_for_pad(wj.path[0], side) or graph.node_for_pad(
-                    wj.path[-1], side
+                wj, fj = ws[j]
+                if wi.id == wj.id:
+                    continue
+                k_j = graph.node_for_pad(fj.path[0], side) or graph.node_for_pad(
+                    fj.path[-1], side
                 )
                 # Same electric set — geometric crossing is self-overlap,
                 # electrically fine.
                 if k_i is not None and k_j is not None and k_i == k_j:
                     continue
-                for a in range(len(wi.path) - 1):
-                    for b in range(len(wj.path) - 1):
+                for a in range(len(fi.path) - 1):
+                    for b in range(len(fj.path) - 1):
                         if not segments_cross_strict(
-                            wi.path[a],
-                            wi.path[a + 1],
-                            wj.path[b],
-                            wj.path[b + 1],
+                            fi.path[a],
+                            fi.path[a + 1],
+                            fj.path[b],
+                            fj.path[b + 1],
                         ):
                             continue
                         # Locate the intersection (line-line) for reporting.
-                        ax1, ay1 = wi.path[a].x, wi.path[a].y
-                        ax2, ay2 = wi.path[a + 1].x, wi.path[a + 1].y
-                        bx1, by1 = wj.path[b].x, wj.path[b].y
-                        bx2, by2 = wj.path[b + 1].x, wj.path[b + 1].y
+                        ax1, ay1 = fi.path[a].x, fi.path[a].y
+                        ax2, ay2 = fi.path[a + 1].x, fi.path[a + 1].y
+                        bx1, by1 = fj.path[b].x, fj.path[b].y
+                        bx2, by2 = fj.path[b + 1].x, fj.path[b + 1].y
                         dax, day = ax2 - ax1, ay2 - ay1
                         dbx, dby = bx2 - bx1, by2 - by1
                         denom = dax * dby - day * dbx

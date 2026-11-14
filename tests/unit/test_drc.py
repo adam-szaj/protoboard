@@ -24,7 +24,7 @@ from protoboard.domain.components.package.kind import synth_generic_package
 from protoboard.domain.components.package.shapes import Prism
 from protoboard.domain.layout.layout import Layout
 from protoboard.domain.layout.placement import ComponentPlacement, PlacementCollection
-from protoboard.domain.layout.wire import Wire, WireCollection
+from protoboard.domain.layout.wire import Fragment, Wire, WireCollection
 from protoboard.domain.schematic.net import Net
 from protoboard.domain.schematic.schematic import PinRef, Schematic
 from protoboard.geometry import Point, Vector, Vector3D
@@ -1039,6 +1039,44 @@ class TestDRCBareWireInteriorCross:
         )
         interior = [i for i in issues if i.code == "BARE_WIRE_INTERIOR_CROSS"]
         assert interior == []
+
+    @pytest.mark.parametrize("first_side", ["top", "bottom"])
+    @pytest.mark.parametrize("crossing_side", ["top", "bottom"])
+    def test_mixed_wire_crossing_uses_fragment_side(
+        self, first_side, crossing_side
+    ) -> None:
+        local_side = "bottom" if first_side == "top" else "top"
+        wire_a = Wire(
+            id=uuid.uuid4(),
+            path=[],
+            fragments=[
+                Fragment([Point(0.5, 0.5), Point(1.5, 0.5)], first_side),
+                Fragment([Point(1.5, 0.5), Point(2.5, 1.5)], local_side),
+            ],
+            insulated=False,
+        )
+        wire_b = Wire(
+            id=uuid.uuid4(),
+            path=[Point(2.5, 0.5), Point(1.5, 1.5)],
+            insulated=False,
+            side=crossing_side,
+        )
+        layout = Layout(
+            placements=PlacementCollection({}),
+            wires=WireCollection([wire_a, wire_b]),
+        )
+        issues = DRCEngine().check(
+            board=_perfboard(4, 4),
+            schematic=Schematic(nets={}),
+            layout=layout,
+            components={},
+            instances={},
+        )
+        interior = [i for i in issues if i.code == "BARE_WIRE_INTERIOR_CROSS"]
+        assert len(interior) == (1 if local_side == crossing_side else 0)
+        if interior:
+            assert interior[0].locations == [Point(2.0, 1.0)]
+            assert set(interior[0].affected_wires) == {wire_a.id, wire_b.id}
 
     def test_insulated_interior_cross_no_issue(self) -> None:
         # Same geometry with at least one insulated wire — no short.
