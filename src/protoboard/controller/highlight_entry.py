@@ -30,8 +30,8 @@ PROFILE_DIMMED_2 = HighlightProfile(
     pad_marker_rgba=(255, 220, 0, 160),
     pad_marker_radius=0.28,
     unconnected_rgba=(255, 140, 0, 180),
-    dim_components=0.12,
-    dim_wires=0.12,
+    dim_components=0.25,
+    dim_wires=0.25,
 )
 
 # RouteTool — active wire drag (after first click).  Mirrors the
