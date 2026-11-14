@@ -895,80 +895,62 @@ def _snap_stale_loaded_wire_paths(
     layout: Layout,
     instances: dict[uuid.UUID, ComponentInstance],
 ) -> None:
-    """Realign stale pin-anchored wire paths using the chosen footprint variant."""
-    # Snap stale PinKnot-anchored wire endpoints back to their pin's
-    # resolved world position.  A previous session's partial macro
-    # commit (Move applied but ReplaceWireFragments failed in the same
-    # macro) saved a wire whose path[0]/path[-1] is offset from the
-    # pin it nominally connects to — usually by the drag delta.  On
-    # reload the misalignment seeds the next drag's macro into the
-    # same failure mode: ``replace_wire_fragments: new path[0]
-    # disagrees with PinKnot position``.  Snap each offending endpoint
-    # back to the pin position so the layout opens consistent.
-    if _library_for_migration is not None and layout.wires and layout.knots:
-        snapped_endpoints: list[dict[str, object]] = []
-        for w in layout.wires:
-            if w.a is None or w.b is None:
-                continue
-            for endpoint_label, ref, path_idx in (
-                ("a", w.a, 0),
-                ("b", w.b, -1),
-            ):
-                k = layout.knots.get(ref.id)
-                if not isinstance(k, PinKnot):
-                    continue
-                comp_id = k.pin.component_id
-                endpoint_placement = layout.placements.get(comp_id)
-                inst = instances.get(comp_id)
-                if endpoint_placement is None or inst is None:
-                    continue
-                defn = _library_for_migration.get(inst.definition_ref)
-                if defn is None:
-                    continue
-                try:
-                    # Use the chosen variant's footprint, not the definition
-                    # default — else a part saved as e.g. an SMD body (1-hole
-                    # pin pitch) is measured against its default axial body
-                    # (3.2-hole pitch) and every pin "moves", snapping the whole
-                    # wire and dragging neighbours.
-                    fp = inst.resolved_footprint()
-                    pin_pos = pin_world_position(
-                        fp, endpoint_placement, k.pin.pin_number
-                    )
-                except (IndexError, ValueError):
-                    continue
-                if not w.path:
-                    continue
-                cur = w.path[path_idx]
-                dv = pin_pos - cur  # Point − Point → Vector
-                # Sub-grid drift (displacement < 0.1 raster) is float noise;
-                # leave alone.  Sub-pad mismatch (>= 0.4) is what the
-                # group-ownership sanity check already rejects — exactly the
-                # bug we're repairing.  Snap aggressively.
-                if dv.norm() < 0.1:
-                    continue
-                # Translate the WHOLE wire by dv so the other endpoint and
-                # intermediate vertices move together — otherwise a
-                # single-vertex snap would skew the path.  The other
-                # endpoint is checked independently in this loop; if it
-                # doesn't need snapping, the per-endpoint delta will be
-                # (0, 0) and the wire stops drifting.
-                transform_wire_geometry(w, lambda p: p + dv)  # Point + Vector → Point
-                snapped_endpoints.append(
-                    {
-                        "wire_id": str(w.id)[:8],
-                        "endpoint": endpoint_label,
-                        "comp": str(comp_id)[:8],
-                        "pin": k.pin.pin_number,
-                        "delta": (round(dv.dx, 3), round(dv.dy, 3)),
-                    }
+    """Realign stale endpoints to their pins and free-position knot anchors."""
+    if _library_for_migration is None:
+        return
+    library = _library_for_migration
+
+    def resolve_pin(pin: PinRef) -> Point:
+        instance = instances[pin.component_id]
+        if library.get(instance.definition_ref) is None:
+            raise KeyError(instance.definition_ref)
+        return pin_world_position(
+            instance.resolved_footprint(),
+            layout.placements[pin.component_id],
+            pin.pin_number,
+        )
+
+    from protoboard.domain.layout.wire import flatten_fragments
+    from protoboard.services.routing.postprocess import canonical_subpath
+
+    snapped = 0
+    for wire in layout.wires:
+        if wire.a is None or wire.b is None:
+            continue
+        targets: list[Point] = []
+        for ref, current in ((wire.a, wire.path[0]), (wire.b, wire.path[-1])):
+            knot = layout.knots.get(ref.id)
+            try:
+                target = (
+                    knot.world_position(resolve_pin) if knot is not None else current
                 )
-        if snapped_endpoints:
-            _log.info(
-                "project.stale_wire_paths_snapped",
-                n_snapped=len(snapped_endpoints),
-                examples=snapped_endpoints[:10],
-            )
+            except (IndexError, KeyError, ValueError):
+                target = current
+            targets.append(target if (target - current).norm() >= 0.1 else current)
+        da, db = targets[0] - wire.path[0], targets[1] - wire.path[-1]
+        if da.norm() < 0.1 and db.norm() < 0.1:
+            continue
+        if da == db:
+            # Both anchors moved equally: a rigid translation is safe.
+            transform_wire_geometry(wire, lambda p: p + da)
+        else:
+            # Independent anchors must stay fixed. Reshape only the adjacent
+            # segment, retaining the rest of the path and each fragment's side.
+            fragments = [Fragment(list(f.path), f.side) for f in wire.fragments]
+            if da.norm() >= 0.1:
+                path = fragments[0].path
+                head = canonical_subpath(targets[0], path[1]) or [targets[0]]
+                fragments[0].path = head + path[2:]
+            if db.norm() >= 0.1:
+                path = fragments[-1].path
+                tail = canonical_subpath(path[-2], targets[1]) or [targets[1]]
+                fragments[-1].path = path[:-2] + tail
+            wire.fragments = fragments
+            wire.path = flatten_fragments(fragments)
+        snapped += 1
+    if snapped:
+        layout.invalidate_interior_vertex_index()
+        _log.info("project.stale_wire_paths_snapped", n_snapped=snapped)
 
 
 def load_project(

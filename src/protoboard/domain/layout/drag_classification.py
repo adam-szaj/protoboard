@@ -13,7 +13,8 @@ in the layout into five disjoint buckets:
   would disconnect this wire; user must choose drop or reroute.
 * ``half_orphan_internal`` — one PinKnot in the drag set + one JointKnot,
   and the wire's net is *internal* to some member group (no exported
-  pin on that net, not global).  Travels with the drag delta.
+  pin on that net, not global). Travels with the drag delta only if
+  every other wire attached to a shared joint also travels.
 * ``half_orphan_external`` — one PinKnot in the drag set + one JointKnot,
   net is **not** internal (exported, global, or unresolvable).  The
   joint endpoint cannot follow the pin (loose tail), so the wire is
@@ -195,6 +196,25 @@ def classify_wires_for_drag(
 
         # Neither endpoint anchors to a drag-set component.  Untouched.
         external.add(wire.id)
+
+    # A joint attached to stationary wires is an anchor, not a loose tail.
+    # Propagate that constraint through the candidate moving wires.
+    wires_by_id = {wire.id: wire for wire in wires}
+    while True:
+        moving = internal | half_orphan_int
+        anchored = {
+            wid
+            for wid in half_orphan_int
+            for ref in (wires_by_id[wid].a, wires_by_id[wid].b)
+            if ref is not None
+            and (knot := knots.get(ref.id)) is not None
+            and endpoint_pin_component(knot) is None
+            and not knot.wire_ids.issubset(moving)
+        }
+        if not anchored:
+            break
+        half_orphan_int -= anchored
+        cross_group |= anchored
 
     return DragWireClassification(
         internal=frozenset(internal),

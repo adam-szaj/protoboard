@@ -377,3 +377,36 @@ def test_empty_drag_set_no_op(delta: Vector) -> None:
     cmd.revert(state)  # type: ignore[arg-type]
     # No exceptions, no mutations.
     assert dict(state.layout.placements) == {}
+
+
+def test_moving_all_junction_branches_moves_hub_once_and_undo_restores_it():
+    layout = Layout()
+    hub = layout.create_joint_knot(Point(3.5, 3.5))
+    wires = []
+    for point in [Point(2.5, 3.5), Point(4.5, 3.5), Point(3.5, 4.5)]:
+        outer = layout.create_joint_knot(point)
+        wire = Wire(
+            id=uuid.uuid4(),
+            path=[point, hub.position],
+            a=KnotRef(outer.id),
+            b=KnotRef(hub.id),
+        )
+        layout.add_wire(wire)
+        wires.append(wire)
+    state = _State(_perfboard(), layout, {}, {})
+    original = {w.id: list(w.path) for w in wires}
+    cmd = MoveDragSetCommand(
+        members={},
+        internal_wire_ids=frozenset(w.id for w in wires),
+        dropped_wire_ids=frozenset(),
+        delta=Vector(1, 0),
+    )
+    for _ in range(2):
+        cmd.apply(state)
+        assert layout.knots[hub.id].position == Point(4.5, 3.5)
+        for wire in wires:
+            assert wire.path[-1] == layout.knots[hub.id].position
+            assert wire.path[0] == layout.knots[wire.a.id].position
+        cmd.revert(state)
+        assert layout.knots[hub.id].position == hub.position
+        assert {w.id: w.path for w in wires} == original

@@ -107,6 +107,9 @@ class MoveDragSetCommand(ConditionalCommand["ComponentState"]):
     _saved_geometry: dict[uuid.UUID, tuple[list[Point], list[Fragment]]] = field(
         default_factory=dict, init=False, repr=False
     )
+    _saved_knot_positions: dict[uuid.UUID, Point] = field(
+        default_factory=dict, init=False, repr=False
+    )
     _saved_dropped_wires: list[Wire] = field(
         default_factory=list,
         init=False,
@@ -156,6 +159,18 @@ class MoveDragSetCommand(ConditionalCommand["ComponentState"]):
                 continue
             transform_wire_geometry(wire, lambda p: Point(p.x + dx, p.y + dy))
 
+        # Move free-position hubs once, only when all incident wires move.
+        self._saved_knot_positions = {}
+        for knot in list(state.layout.knots.values()):
+            if (
+                isinstance(knot, (JointKnot, WirePinKnot))
+                and knot.wire_ids
+                and knot.wire_ids.issubset(self.internal_wire_ids)
+            ):
+                pos = knot.position
+                self._saved_knot_positions[knot.id] = pos
+                state.layout.knots[knot.id] = knot.moved_to(pos + self.delta)
+
         # 5. Remove dropped wires (and capture orphan joints for revert).
         #    Shared helper with RemoveWireCommand / DropWiresCommand —
         #    keep them in sync via wire_utils, not via copy-paste.
@@ -199,6 +214,11 @@ class MoveDragSetCommand(ConditionalCommand["ComponentState"]):
         # 2. Untranslate internal wires.
         restore_wire_geometry(state.layout, self._saved_geometry)
 
+        for kid, position in self._saved_knot_positions.items():
+            knot = state.layout.knots.get(kid)
+            if knot is not None:
+                state.layout.knots[kid] = knot.moved_to(position)
+
         # 3. Restore old placements.
         restore_placements(state.layout.placements, self._saved_placements)
 
@@ -222,9 +242,8 @@ class TransformDragSetCommand(ConditionalCommand["ComponentState"]):
       just position — no single ``delta``.
     * It snapshots/restores free-knot (:class:`JointKnot` /
       :class:`WirePinKnot`) **positions**, because rotation moves them
-      whereas pure translation does not (so ``MoveDragSetCommand`` skips
-      them).  ``PinKnot`` positions are not stored — they resolve from the
-      placement, which ``members`` already carries.
+      as does translation in ``MoveDragSetCommand``. ``PinKnot`` positions
+      resolve from the placement, which ``members`` already carries.
 
     Soft-conflict wire *removal* is deliberately NOT part of this command:
     the caller wraps it with a :class:`DropWiresCommand` in a

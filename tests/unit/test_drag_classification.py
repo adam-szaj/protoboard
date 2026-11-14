@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import uuid
 
+import pytest
+
 from protoboard.domain.layout.drag_classification import (
     DragWireClassification,
     classify_wires_for_drag,
@@ -465,3 +467,27 @@ class TestAggregate:
         assert cls.travels_with_drag == frozenset(
             {uuid.UUID(int=1), uuid.UUID(int=3)},
         )
+
+
+@pytest.mark.parametrize("move_all", [False, True])
+def test_shared_junction_only_travels_when_all_branches_move(move_all):
+    c1, c2, c3 = [uuid.uuid4() for _ in range(3)]
+    group = _group(frozenset({c1, c2, c3}))
+    net = _net("INTERNAL", {PinRef(c, 1) for c in (c1, c2, c3)})
+    hub = _joint_knot(Point(2, 2))
+    pins = [_pin_knot(c, 1) for c in (c1, c2, c3)]
+    wires = [_wire(pin, hub, [Point(i, 0), hub.position]) for i, pin in enumerate(pins)]
+    hub = hub.with_wire_ids(frozenset(w.id for w in wires))
+    result = classify_wires_for_drag(
+        wires=wires,
+        drag_set_members=frozenset({c1, c2, c3} if move_all else {c1}),
+        knots={k.id: k for k in [*pins, hub]},
+        wire_net_map={w.id: net.id for w in wires},
+        schematic=Schematic(nets={net.id: net}),
+        member_groups=[group],
+    )
+    if move_all:
+        assert result.travels_with_drag == frozenset(w.id for w in wires)
+    else:
+        assert wires[0].id not in result.travels_with_drag
+        assert wires[0].id in result.cross_group_disconnect

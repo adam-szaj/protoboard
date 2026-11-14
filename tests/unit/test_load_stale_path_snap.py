@@ -13,6 +13,7 @@ pin position.
 
 from __future__ import annotations
 
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -120,7 +121,7 @@ def _build_pin_to_pin_wire_state() -> tuple[Layout, dict, Schematic]:
     pka = layout.get_or_create_pin_knot(PinRef(inst_a.id, 2))
     pkb = layout.get_or_create_pin_knot(PinRef(inst_b.id, 1))
     wire = Wire(
-        id=__import__("uuid").uuid4(),
+        id=uuid.uuid4(),
         path=[pos_a, pos_b],
         side="top",
         a=KnotRef(id=pka.id),
@@ -491,3 +492,75 @@ class TestPadIndexUsesVariantFootprint:
         # Sanity: the bound instance resolves to the same footprint the index
         # used.
         assert inst.resolved_footprint().pin_positions() == variant_fp.pin_positions()
+
+
+def test_pin_snap_keeps_shared_junction_fixed():
+    from protoboard.domain.layout.knot import JointKnot
+    from protoboard.services.persistence.project_yaml import (
+        _snap_stale_loaded_wire_paths,
+    )
+
+    layout, instances, _ = _build_pin_to_pin_wire_state()
+    wire = list(layout.wires)[0]
+    hub = JointKnot(id=wire.b.id, position=wire.path[-1])
+    layout.knots[hub.id] = hub.with_wire_ids(frozenset({wire.id}))
+    for dx, dy in [(1, 0), (0, 1)]:
+        outer = layout.create_joint_knot(
+            Point(hub.position.x + dx, hub.position.y + dy)
+        )
+        layout.add_wire(
+            Wire(
+                id=uuid.uuid4(),
+                path=[hub.position, outer.position],
+                a=KnotRef(hub.id),
+                b=KnotRef(outer.id),
+            )
+        )
+    # Only the pin endpoint is stale. Translating the whole wire must not
+    # move its other endpoint away from the explicitly stored joint.
+    original_hub = hub.position
+    wire.path[0] = Point(wire.path[0].x + 1, wire.path[0].y)
+    wire.fragments[0].path[0] = wire.path[0]
+    lib = _make_resistor_library()
+    set_migration_library(lib)
+    try:
+        _snap_stale_loaded_wire_paths(layout, instances)
+    finally:
+        set_migration_library(None)
+    assert wire.path[-1] == original_hub
+    assert wire.fragments[-1].path[-1] == original_hub
+
+
+def test_load_repairs_stale_joint_endpoint_without_moving_hub():
+    from protoboard.domain.layout.knot import JointKnot
+    from protoboard.services.persistence.project_yaml import (
+        _snap_stale_loaded_wire_paths,
+    )
+
+    layout, instances, _ = _build_pin_to_pin_wire_state()
+    wire = list(layout.wires)[0]
+    expected = wire.path[-1]
+    hub = JointKnot(id=wire.b.id, position=expected)
+    layout.knots[hub.id] = hub.with_wire_ids(frozenset({wire.id}))
+    for dx, dy in [(1, 0), (0, 1)]:
+        outer = layout.create_joint_knot(
+            Point(hub.position.x + dx, hub.position.y + dy)
+        )
+        layout.add_wire(
+            Wire(
+                id=uuid.uuid4(),
+                path=[hub.position, outer.position],
+                a=KnotRef(hub.id),
+                b=KnotRef(outer.id),
+            )
+        )
+    wire.path[-1] = Point(expected.x - 1, expected.y)
+    wire.fragments[-1].path[-1] = wire.path[-1]
+    lib = _make_resistor_library()
+    set_migration_library(lib)
+    try:
+        _snap_stale_loaded_wire_paths(layout, instances)
+    finally:
+        set_migration_library(None)
+    assert wire.path[-1] == expected
+    assert wire.fragments[-1].path[-1] == expected
