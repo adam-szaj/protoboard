@@ -262,3 +262,27 @@ class TestSimplifyToolNoopWire:
         assert isinstance(tool, SimplifyTool)
         _press(board_view, 1.5, 1.5, shift=True)
         assert _draft_items(tool) == []
+
+
+def test_wire_edit_from_simplify_tool_returns_to_same_tool(board_view, session) -> None:
+    from protoboard.controller.selection.adapters import WireSelectable
+    from protoboard.gui.tools.gui_tools import WireEditTool
+
+    wire_id = _add_l_shape_wire(session)
+    tool = SimplifyTool()
+    board_view.set_tool(tool)
+    tool._selection.set(WireSelectable(wire=session.layout.wires[wire_id]))
+    tool.arm_wire_edit()
+    for x, y in [(0.5, 0.5), (2.5, 0.5)]:
+        tool.on_press(pointer(x, y))
+        tool.on_release(pointer(x, y))
+    editor = board_view.active_tool
+    assert isinstance(editor, WireEditTool)
+    editor._exit()
+    assert board_view.active_tool is tool
+    # Reactivation must also retain the dependencies for another edit.
+    tool.arm_wire_edit()
+    for x, y in [(0.5, 0.5), (2.5, 0.5)]:
+        tool.on_press(pointer(x, y))
+        tool.on_release(pointer(x, y))
+    assert isinstance(board_view.active_tool, WireEditTool)

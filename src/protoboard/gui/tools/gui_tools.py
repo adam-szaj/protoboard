@@ -281,6 +281,22 @@ class WireEditTool(
         return _dispatch_key_by_action_id(self, inp)
 
 
+def _configure_selection_tool(tool: _SelectTool, view: AbstractBoardView) -> None:
+    """Bind GUI dependencies shared by selection and its derived tools."""
+    tool.bind_menu_actions(
+        assign_pin=view.application_actions.pin_assign_net_for,
+        autoroute_group=view.application_actions.group_autoroute,
+    )
+    if not tool._preview_injected:
+        tool._preview = QtSelectPreview(view.scene)
+    if not tool._group_prompt_injected:
+        tool._group_prompt = qt_group_target_prompt(lambda: view.window())
+    if not tool._armed_transform_factory_injected:
+        tool._armed_transform_factory = ArmedTransformTool
+    if not tool._wire_edit_factory_injected:
+        tool._wire_edit_factory = WireEditTool
+
+
 class SelectTool(
     _SelectTool, _GuiToolBase
 ):  # pyright: ignore[reportIncompatibleMethodOverride, reportIncompatibleVariableOverride]
@@ -295,18 +311,7 @@ class SelectTool(
 
     def activate(self, session: object, view: object) -> None:
         gui_view = _gui_view(view)
-        self.bind_menu_actions(
-            assign_pin=gui_view.application_actions.pin_assign_net_for,
-            autoroute_group=gui_view.application_actions.group_autoroute,
-        )
-        if not self._preview_injected:
-            self._preview = QtSelectPreview(gui_view.scene)
-        if not self._group_prompt_injected:
-            self._group_prompt = qt_group_target_prompt(lambda: gui_view.window())
-        if not self._armed_transform_factory_injected:
-            self._armed_transform_factory = ArmedTransformTool
-        if not self._wire_edit_factory_injected:
-            self._wire_edit_factory = WireEditTool
+        _configure_selection_tool(self, gui_view)
         super().activate(session, view)  # type: ignore[arg-type]
         self._overlays = TransformOverlays(gui_view)
 
@@ -402,13 +407,12 @@ class SimplifyTool(
     ``_SimplifyTool`` extends the *pure controller* ``SelectTool``
     (``controller.tools.select_tool.SelectTool``), not this module's
     Qt-composed one — so ``gui_tools.SelectTool.activate``'s preview/overlays
-    injection is not in this class's MRO and has to be repeated here.
+    injection is not in this class's MRO; both use the shared configuration.
     """
 
     def activate(self, session: object, view: object) -> None:
         gui_view = _gui_view(view)
-        if not self._preview_injected:
-            self._preview = QtSelectPreview(gui_view.scene)
+        _configure_selection_tool(self, gui_view)
         super().activate(session, view)  # type: ignore[arg-type]
         self._overlays = TransformOverlays(gui_view)
         if not self._draft_preview_injected:
