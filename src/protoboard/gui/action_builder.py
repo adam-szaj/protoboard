@@ -206,7 +206,11 @@ def build_actions(
 
 def _update_action_tooltip(action: QAction, description: str) -> None:
     """Keep the shortcut hint current, including edits made in Preferences."""
-    shortcut = action.shortcut().toString(QKeySequence.SequenceFormat.NativeText)
+    shortcut = " / ".join(
+        sequence.toString(QKeySequence.SequenceFormat.NativeText)
+        for sequence in action.shortcuts()
+        if not sequence.isEmpty()
+    )
     tooltip = f"{description} ({shortcut})" if shortcut else description
     if action.toolTip() != tooltip:
         action.setToolTip(tooltip)

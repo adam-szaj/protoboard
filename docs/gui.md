@@ -31,21 +31,50 @@ a panel's own clicked occurrence or collapse its local multiple selection.
 Opening another project moves panel subscriptions to the new session; clicks
 are relayed through the current session, and old-session broadcasts are ignored.
 
-## Panel consolidation proposal
+## Consolidated sidebar
 
-This is a proposal; the current panel layout is unchanged.
+The left dock contains four tabs: Library, Groups, Nets and Components.
 
-| Current panels | Proposed consolidation | Functions to retain |
-|---|---|---|
-| Nets + Inspector | One Nets panel with optional metric columns and selected-net details | Net/pin editing, colour/global flags, wire count, length, Wire/MST, Hull, Cost, multiple-net selection and explicit autoroute scope |
-| Components + Netlist | One Components panel with flat, symbol and net grouping modes | Search, values/status, manual and batch placement, all existing grouping modes |
-| Properties / DRC | Separate Properties and DRC tabs in the same dock | Component editing and independent board-wide issue navigation |
-| Performance routing costs | Put design metrics in net/wire details; keep Performance for application diagnostics | Route cost breakdown plus render/DRC/router timing diagnostics |
+- **Nets** combines net/pin editing with the former Inspector's optional numeric
+  columns (enable **Show routing metrics**): wire count, length, Wire/MST, Hull
+  and Cost. Its lower tabs contain component pins and routing-cost details with
+  Selection / Net / All scopes. Multiple selected nets in the visible Nets panel
+  take priority over board-component selection when invoking autoroute.
+- **Components** combines the project instance list and Netlist/BOM browsing.
+  Choose Flat, Symbol → Instances, or Net → Symbol → Instances. Search and
+  manual/batch placement work in every mode; an instance appearing under several
+  nets is placed only once.
+- The right Properties / DRC dock contains separate **Properties** and **DRC**
+  tabs. Properties scrolls and Tab / Shift+Tab cycle its visible enabled editable
+  fields, skipping read-only geometry. Enter (including keypad Enter) applies
+  by default; Enter choosing an open combo's item keeps its native meaning.
+- **Performance** contains application timing and counts. Design cost breakdowns
+  now live in Nets. Library, Groups and Layers retain their distinct functions.
 
-The first two mergers reduce the left sidebar from six tabs to four. Library
-remains the catalogue of available definitions; Components contains project
-instances. Groups should retain its hierarchy and export/disband operations;
-Layers remains a separate visibility control. These functions are not redundant.
+## Focused panel keyboard maps
+
+Panels use the same `KeyMap.layer_over()`, symbolic `key_actions()` declarations
+and `command_table()` callbacks as tools. `PanelCommandHost` claims matching
+`ShortcutOverride` events only within the focused panel, then dispatches the
+resolved command once. Native text input and popup editing keep their meaning.
+Changing focus does not change or deactivate the canvas tool.
+
+Panel maps sit above the application's command map and share the tools' live
+namespaced override store. The canvas's final Return/Space confirmation rules
+remain scoped to the canvas, so typing a space in Properties never applies it.
+Preferences → Shortcuts exposes **Nets Panel** and **Properties Panel** tabs;
+bindings persist in `keybindings_v2.yaml` alongside tool overrides. The old
+flat Net action IDs remain menu/toolbar commands; their bindings and tooltips
+reflect the panel map. Existing custom flat Net shortcuts are migrated in memory
+unless a namespaced override already exists.
+
+| Symbolic command | Default |
+|---|---|
+| `nets-panel.action.add_net` | Alt+A |
+| `nets-panel.action.rename_net` | Alt+R |
+| `nets-panel.action.delete_net` | Alt+D |
+| `nets-panel.action.set_color` | Alt+C |
+| `properties-panel.action.apply` | Return / Enter |
 
 ## Menu
 

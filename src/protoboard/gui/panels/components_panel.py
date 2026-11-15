@@ -14,6 +14,7 @@ Clicking any row emits ``instance_selected(uuid.UUID)`` for board highlight.
 "Place selected" / "Place all" buttons emit ``auto_place_selected_requested``
 / ``auto_place_all_requested`` with a list of UUIDs for auto-placement.
 
+Flat, symbol, and net grouping share the same filtering and placement actions.
 Search box filters by RefDes, value, or definition_ref.
 Sort columns by clicking the header.
 """
@@ -23,10 +24,11 @@ from __future__ import annotations
 import uuid
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QItemSelectionModel, QSignalBlocker, Qt, Signal
 from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QComboBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -34,6 +36,7 @@ from PySide6.QtWidgets import (
     QSizePolicy,
     QTreeWidget,
     QTreeWidgetItem,
+    QTreeWidgetItemIterator,
     QVBoxLayout,
     QWidget,
 )
@@ -42,7 +45,7 @@ from protoboard.gui.panels.tree_panel_mixin import TreePanelMixin
 from protoboard.gui.panels.tree_state import preserve_tree_state
 
 if TYPE_CHECKING:
-    pass
+    from protoboard.domain.components.instance import ComponentInstance
 
 _PLACED_COLOR = QColor("#1A8C1A")  # green
 _UNPLACED_COLOR = QColor("#AAAAAA")  # grey
@@ -81,6 +84,12 @@ class ComponentsPanel(TreePanelMixin, QWidget):
         hdr.addWidget(self._title)
         layout.addLayout(hdr)
 
+        self._mode_combo = QComboBox()
+        self._mode_combo.addItems(
+            ["Flat (by RefDes)", "Symbol → Instances", "Net → Symbol → Instances"]
+        )
+        layout.addWidget(self._mode_combo)
+
         # Search bar
         self._search = QLineEdit()
         self._search.setPlaceholderText("Filter by RefDes / value / footprint…")
@@ -90,7 +99,7 @@ class ComponentsPanel(TreePanelMixin, QWidget):
         # Tree — extended selection so "Place selected" works for multiple rows
         self._tree = QTreeWidget()
         self._tree.setHeaderLabels(_HEADERS)
-        self._tree.setColumnWidth(_COL_REFDES, 60)
+        self._tree.setColumnWidth(_COL_REFDES, 180)
         self._tree.setColumnWidth(_COL_STATUS, 22)
         self._tree.setColumnWidth(_COL_VALUE, 70)
         self._tree.setAlternatingRowColors(True)
@@ -123,6 +132,7 @@ class ComponentsPanel(TreePanelMixin, QWidget):
         auto_row.addWidget(self._auto_all_btn)
         layout.addLayout(auto_row)
 
+        self._mode_combo.currentIndexChanged.connect(self._on_mode_changed)
         self._search.textChanged.connect(self._on_filter)
         self._tree.itemSelectionChanged.connect(self._on_selection_changed)
         self._tree.itemDoubleClicked.connect(self._on_double_click)
@@ -162,6 +172,13 @@ class ComponentsPanel(TreePanelMixin, QWidget):
 
         filt = self._search.text().strip().lower()
 
+        groups: dict[tuple[str, ...], QTreeWidgetItem] = {}
+        mode = self._mode_combo.currentIndex()
+        net_names: dict[uuid.UUID, list[tuple[str, str]]] = {}
+        for net in sorted(session.schematic.nets.values(), key=lambda n: n.name):
+            for component_id in {ref.component_id for ref in net.pins}:
+                net_names.setdefault(component_id, []).append((str(net.id), net.name))
+
         for inst in sorted(session.instances.values(), key=lambda i: i.refdes):
             fp = inst.definition_ref
             if filt and not (
@@ -171,20 +188,78 @@ class ComponentsPanel(TreePanelMixin, QWidget):
             ):
                 continue
 
-            is_placed = inst.id in placed_ids
-            mark = _PLACED_MARK if is_placed else _UNPLACED_MARK
-            color = _PLACED_COLOR if is_placed else _UNPLACED_COLOR
+            if mode == 0:
+                self._tree.addTopLevelItem(self._make_instance_item(inst))
+                continue
+            if mode == 1:
+                definition = session.components.get(fp)
+                category = definition.component_class if definition is not None else ""
+                label = f"{fp}  [{category}]" if category else fp
+                parents = [self._group(groups, (fp,), label)]
+            else:
+                parents = []
+                for net_id, name in net_names.get(inst.id, [("no-net", "(no net)")]):
+                    net_item = self._group(groups, (net_id,), name)
+                    parents.append(self._group(groups, (net_id, fp), fp, net_item))
+            for parent in parents:
+                parent.addChild(self._make_instance_item(inst))
 
-            item = QTreeWidgetItem([inst.refdes, mark, inst.value, fp])
-            item.setTextAlignment(_COL_STATUS, Qt.AlignmentFlag.AlignCenter)
-            brush = QBrush(color)
-            for col in range(4):
-                item.setForeground(col, brush)
-            item.setData(_COL_REFDES, Qt.ItemDataRole.UserRole, str(inst.id))
-            item.setData(_COL_STATUS, Qt.ItemDataRole.UserRole, is_placed)
-            self._tree.addTopLevelItem(item)
-
+        if mode == 1:
+            for group in groups.values():
+                group.setText(0, f"{group.text(0)}  ({group.childCount()})")
+        self._tree.expandAll()
         self._tree.setSortingEnabled(True)
+
+    def _group(
+        self,
+        groups: dict[tuple[str, ...], QTreeWidgetItem],
+        key: tuple[str, ...],
+        label: str,
+        parent: QTreeWidgetItem | None = None,
+    ) -> QTreeWidgetItem:
+        if key not in groups:
+            item = QTreeWidgetItem([label, "", "", ""])
+            item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsSelectable)
+            item.setData(0, Qt.ItemDataRole.UserRole, "group:" + "/".join(key))
+            if parent is None:
+                self._tree.addTopLevelItem(item)
+            else:
+                parent.addChild(item)
+            groups[key] = item
+        return groups[key]
+
+    def _make_instance_item(self, inst: ComponentInstance) -> QTreeWidgetItem:
+        assert self._session is not None
+        placed = inst.id in self._session.layout.placements
+        mark = _PLACED_MARK if placed else _UNPLACED_MARK
+        color = _PLACED_COLOR if placed else _UNPLACED_COLOR
+        item = QTreeWidgetItem([inst.refdes, mark, inst.value, inst.definition_ref])
+        item.setTextAlignment(_COL_STATUS, Qt.AlignmentFlag.AlignCenter)
+        for col in range(4):
+            item.setForeground(col, QBrush(color))
+        item.setData(_COL_REFDES, Qt.ItemDataRole.UserRole, str(inst.id))
+        item.setData(_COL_STATUS, Qt.ItemDataRole.UserRole, placed)
+        return item
+
+    def _on_mode_changed(self) -> None:
+        selected = {self._item_uuid(item) for item in self._tree.selectedItems()}
+        current = self._tree.currentItem()
+        current_id = self._item_uuid(current) if current is not None else None
+        with QSignalBlocker(self._tree):
+            self._rebuild()
+            iterator = QTreeWidgetItemIterator(self._tree)
+            restored: set[uuid.UUID] = set()
+            while (item := iterator.value()) is not None:
+                uid = self._item_uuid(item)
+                if uid is not None and uid in selected and uid not in restored:
+                    item.setSelected(True)
+                    restored.add(uid)
+                    if uid == current_id:
+                        self._tree.setCurrentItem(
+                            item, 0, QItemSelectionModel.SelectionFlag.NoUpdate
+                        )
+                iterator += 1
+        self._update_selection_buttons()
 
     def _on_filter(self) -> None:
         self._rebuild()
@@ -197,8 +272,10 @@ class ComponentsPanel(TreePanelMixin, QWidget):
         if not items:
             return
 
-        # Highlight the first selected on the board.
-        comp_id = self._item_uuid(items[0])
+        # Keep the clicked occurrence as the active board highlight.
+        current = self._tree.currentItem()
+        active = current if current is not None and current.isSelected() else items[0]
+        comp_id = self._item_uuid(active)
         if comp_id is not None:
             self._syncing = True
             try:
@@ -207,22 +284,21 @@ class ComponentsPanel(TreePanelMixin, QWidget):
                 self._syncing = False
 
     def _update_selection_buttons(self) -> None:
-        items = self._tree.selectedItems()
-        if not items:
-            self._place_btn.setEnabled(False)
-            self._auto_selected_btn.setEnabled(False)
-            return
+        ids = self._selected_unplaced_ids()
+        self._place_btn.setEnabled(len(ids) == 1)
+        self._auto_selected_btn.setEnabled(bool(ids))
 
-        # Single-place: only valid for exactly one unplaced item.
-        unplaced_items = [
-            it
-            for it in items
-            if not (it.data(_COL_STATUS, Qt.ItemDataRole.UserRole) or False)
-        ]
-        self._place_btn.setEnabled(
-            len(unplaced_items) == 1 and self._item_uuid(unplaced_items[0]) is not None
-        )
-        self._auto_selected_btn.setEnabled(len(unplaced_items) > 0)
+    def _selected_unplaced_ids(self) -> list[uuid.UUID]:
+        ids: list[uuid.UUID] = []
+        for item in self._tree.selectedItems():
+            uid = self._item_uuid(item)
+            if (
+                uid is not None
+                and not item.data(_COL_STATUS, Qt.ItemDataRole.UserRole)
+                and uid not in ids
+            ):
+                ids.append(uid)
+        return ids
 
     def _on_double_click(self, item: QTreeWidgetItem, _column: int) -> None:
         is_placed: bool = item.data(_COL_STATUS, Qt.ItemDataRole.UserRole) or False
@@ -233,21 +309,12 @@ class ComponentsPanel(TreePanelMixin, QWidget):
             self.place_requested.emit(comp_id)
 
     def _on_place_btn(self) -> None:
-        items = self._tree.selectedItems()
-        if not items:
-            return
-        comp_id = self._item_uuid(items[0])
-        if comp_id is not None:
-            self.place_requested.emit(comp_id)
+        ids = self._selected_unplaced_ids()
+        if len(ids) == 1:
+            self.place_requested.emit(ids[0])
 
     def _on_auto_place_selected(self) -> None:
-        ids: list[uuid.UUID] = []
-        for item in self._tree.selectedItems():
-            is_placed: bool = item.data(_COL_STATUS, Qt.ItemDataRole.UserRole) or False
-            if not is_placed:
-                comp_id = self._item_uuid(item)
-                if comp_id is not None:
-                    ids.append(comp_id)
+        ids = self._selected_unplaced_ids()
         if ids:
             self.auto_place_selected_requested.emit(ids)
 

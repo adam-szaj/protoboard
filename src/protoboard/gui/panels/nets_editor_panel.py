@@ -4,11 +4,13 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QItemSelectionModel, Qt, Signal
-from PySide6.QtGui import QBrush, QColor
+from PySide6.QtGui import QAction, QBrush, QColor, QShowEvent
 from PySide6.QtWidgets import (
+    QCheckBox,
     QColorDialog,
     QComboBox,
     QDialog,
@@ -21,6 +23,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QSplitter,
+    QTabWidget,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
@@ -38,6 +41,10 @@ from protoboard.domain.commands.net_cmds import (
     UnassignPinCommand,
 )
 from protoboard.domain.schematic.net import PinRef
+from protoboard.gui.keymap import AbstractKeyMap, KeyMap
+from protoboard.gui.panel_commands import PanelCommandHost
+from protoboard.gui.panels.net_inspector_panel import _SortableItem, net_metric_rows
+from protoboard.gui.panels.routing_cost_details import RoutingCostDetails
 from protoboard.gui.panels.tree_state import preserve_tree_state
 from protoboard.instrumentation.debug_trace import traced
 from protoboard.services.rendering.net_color import build_net_color_map
@@ -86,7 +93,26 @@ class NetsEditorPanel(QWidget):
         net_layout.setSpacing(2)
 
         self._net_tree = QTreeWidget()
-        self._net_tree.setHeaderLabels(["Net name", "Pins", "Color", "Global"])
+        self._net_tree.setHeaderLabels(
+            [
+                "Net name",
+                "Pins",
+                "Color",
+                "Global",
+                "Wires",
+                "Length (r.u.)",
+                "Wire/MST",
+                "Hull",
+                "Cost",
+            ]
+        )
+        self._net_tree.setSelectionMode(QTreeWidget.SelectionMode.ExtendedSelection)
+        self._net_tree.setSortingEnabled(True)
+        self._net_tree.sortItems(0, Qt.SortOrder.AscendingOrder)
+        self._metrics_toggle = QCheckBox("Show routing metrics")
+        self._metrics_toggle.toggled.connect(self.set_metrics_visible)
+        net_layout.addWidget(self._metrics_toggle)
+        self.set_metrics_visible(False)
         self._net_tree.setColumnWidth(_NET_COL_NAME, 110)
         self._net_tree.setColumnWidth(_NET_COL_PINS, 35)
         self._net_tree.setColumnWidth(_NET_COL_COLOR, 50)
@@ -133,7 +159,10 @@ class NetsEditorPanel(QWidget):
         pin_btn_row.addWidget(self._btn_assign)
         pin_btn_row.addWidget(self._btn_unassign)
         pin_layout.addLayout(pin_btn_row)
-        splitter.addWidget(pin_widget)
+        self._details_tabs = QTabWidget()
+        self._details_tabs.addTab(pin_widget, "Pins")
+        self.cost_details: RoutingCostDetails | None = None
+        splitter.addWidget(self._details_tabs)
 
         splitter.setStretchFactor(0, 1)
         splitter.setStretchFactor(1, 2)
@@ -148,11 +177,93 @@ class NetsEditorPanel(QWidget):
 
         self._session: EditorSession | None = None
         self._selection_changed_slot = self._on_session_selection
+        self._autoroute_changed_slot = self._on_autoroute_active
         self._syncing: bool = False
+        self._panel_actions: dict[str, QAction] = {}
+        self._command_host = PanelCommandHost(
+            self,
+            self.key_actions(),
+            self.command_table(),
+            enabled=self._command_enabled,
+        )
 
     # ------------------------------------------------------------------
     # Public API
     # ------------------------------------------------------------------
+
+    def set_metrics_visible(self, visible: bool) -> None:
+        """Show/hide the numeric Inspector columns on the editable net list."""
+        for column in range(4, 9):
+            self._net_tree.setColumnHidden(column, not visible)
+        if self._metrics_toggle.isChecked() != visible:
+            self._metrics_toggle.setChecked(visible)
+        if visible and self._session is not None:
+            self._rebuild()
+
+    def showEvent(self, event: QShowEvent) -> None:
+        super().showEvent(event)
+        if self._session is not None and self._metrics_toggle.isChecked():
+            self._rebuild()
+
+    def selected_net_ids(self) -> set[uuid.UUID]:
+        """Selected logical nets, used as explicit routing priority."""
+        return {
+            uuid.UUID(item.data(0, _ROLE)) for item in self._net_tree.selectedItems()
+        }
+
+    def bind_panel_actions(self, actions: Mapping[str, QAction]) -> None:
+        """Bind registry actions; parent owns shortcuts and action association."""
+        buttons = {
+            "net_new": self._btn_add_net,
+            "net_rename": self._btn_rename_net,
+            "net_delete": self._btn_delete_net,
+            "net_set_color": self._btn_set_color,
+        }
+        self._panel_actions = {key: actions[key] for key in buttons}
+        for key, button in buttons.items():
+            action = actions[key]
+            action.setEnabled(button.isEnabled())
+
+            def update_tooltip(
+                action: QAction = action, button: QPushButton = button
+            ) -> None:
+                button.setToolTip(action.toolTip())
+                button.setEnabled(action.isEnabled())
+
+            action.changed.connect(update_tooltip)
+            update_tooltip()
+
+    def key_actions(self) -> dict[str, str | None]:
+        return {
+            "nets-panel.action.add_net": "Alt+A",
+            "nets-panel.action.rename_net": "Alt+R",
+            "nets-panel.action.delete_net": "Alt+D",
+            "nets-panel.action.set_color": "Alt+C",
+        }
+
+    def command_table(self) -> dict[str, Callable[[], object]]:
+        return {
+            "nets-panel.action.add_net": lambda: self._on_add_net(),
+            "nets-panel.action.rename_net": lambda: self._on_rename_net(),
+            "nets-panel.action.delete_net": lambda: self._on_delete_net(),
+            "nets-panel.action.set_color": lambda: self._on_set_color(),
+        }
+
+    @property
+    def keymap(self) -> KeyMap:
+        return self._command_host.keymap
+
+    def set_parent_keymap(self, parent: AbstractKeyMap | None) -> None:
+        self._command_host.set_parent_keymap(parent)
+
+    def _command_enabled(self, action_id: str) -> bool:
+        buttons = {
+            "nets-panel.action.add_net": self._btn_add_net,
+            "nets-panel.action.rename_net": self._btn_rename_net,
+            "nets-panel.action.delete_net": self._btn_delete_net,
+            "nets-panel.action.set_color": self._btn_set_color,
+        }
+        return buttons[action_id].isEnabled()
 
     @traced()
     def sync_selection(
@@ -169,7 +280,7 @@ class NetsEditorPanel(QWidget):
         pin's net).  Runs under ``_syncing`` so the resulting ``setSelected``
         does not echo back out as a panel->board click.
         """
-        if not self.isVisible():
+        if self._syncing or not self.isVisible():
             return
         self._syncing = True
         try:
@@ -216,7 +327,11 @@ class NetsEditorPanel(QWidget):
         raw = item.data(_NET_COL_NAME, _ROLE)
         if isinstance(raw, str):
             try:
-                self.net_selected.emit(_uuid.UUID(raw))
+                self._syncing = True
+                try:
+                    self.net_selected.emit(_uuid.UUID(raw))
+                finally:
+                    self._syncing = False
             except ValueError:
                 pass
 
@@ -247,16 +362,27 @@ class NetsEditorPanel(QWidget):
             # here.  On a session swap, drop the old session's selection hook.
             if self._session is not None:
                 try:
+                    self._session.autoroute_active_changed.disconnect(
+                        self._autoroute_changed_slot
+                    )
+                except (TypeError, RuntimeError):
+                    pass
+                try:
                     self._session.selection_changed.disconnect(
                         self._selection_changed_slot
                     )
                 except (TypeError, RuntimeError):
                     pass
             try:
-                session.autoroute_active_changed.connect(self._on_autoroute_active)
+                session.autoroute_active_changed.connect(self._autoroute_changed_slot)
                 session.selection_changed.connect(self._selection_changed_slot)
             except (TypeError, RuntimeError):
                 pass
+        if self.cost_details is None:
+            self.cost_details = RoutingCostDetails(session)
+            self._details_tabs.addTab(self.cost_details, "Routing costs")
+        elif self._session is not session:
+            self.cost_details.set_session(session)
         self._session = session
         self._on_autoroute_active(session.autoroute_active)
         self._rebuild()
@@ -281,6 +407,9 @@ class NetsEditorPanel(QWidget):
         self._btn_delete_net.setEnabled(enabled)
         self._btn_assign.setEnabled(enabled)
         self._btn_unassign.setEnabled(enabled)
+        for key in ("net_new", "net_delete"):
+            if key in self._panel_actions:
+                self._panel_actions[key].setEnabled(enabled)
 
     # ------------------------------------------------------------------
     # Rebuild helpers
@@ -291,6 +420,8 @@ class NetsEditorPanel(QWidget):
         with preserve_tree_state(self._net_tree), preserve_tree_state(self._pin_tree):
             self._rebuild_nets()
             self._rebuild_pins()
+        if self.cost_details is not None:
+            self.cost_details.request_refresh()
 
     @traced()
     def _rebuild_nets(self) -> None:
@@ -302,9 +433,33 @@ class NetsEditorPanel(QWidget):
         # board renderer paints — not just the manual override.
         theme = getattr(self._session, "theme", DEFAULT_THEME) or DEFAULT_THEME
         effective = build_net_color_map(self._session.schematic.nets, theme=theme)
+        metrics = {}
+        if self._metrics_toggle.isChecked() and self.isVisible():
+            metrics = {row[0].id: row for row in net_metric_rows(self._session)}
         for net in sorted(self._session.schematic.nets.values(), key=lambda n: n.name):
             eff_hex = effective.get(net.id)
             item = self._make_net_tree_item(net, eff_hex)
+            if net.id in metrics:
+                _, _, count, values, brush, routed = metrics[net.id]
+                texts = [
+                    str(count),
+                    f"{values.length:.1f}",
+                    values.ratio_txt,
+                    values.hull_txt,
+                    values.cost_txt,
+                ]
+                keys = [
+                    count,
+                    values.length,
+                    values.ratio_key,
+                    values.hull_key,
+                    values.cost_key,
+                ]
+                for column, (text, key) in enumerate(zip(texts, keys), 4):
+                    item.setText(column, text)
+                    item.setData(column, _ROLE, key)
+                if net.id not in routed:
+                    item.setForeground(0, brush)
             self._net_tree.addTopLevelItem(item)
 
     @traced()
@@ -322,9 +477,8 @@ class NetsEditorPanel(QWidget):
         else:
             color_label = "auto"
         global_label = "✓" if net.global_net else ""
-        item = QTreeWidgetItem(
-            [net.name, str(len(net.pins)), color_label, global_label]
-        )
+        item = _SortableItem([net.name, str(len(net.pins)), color_label, global_label])
+        item.setData(_NET_COL_PINS, _ROLE, len(net.pins))
         item.setData(_NET_COL_NAME, _ROLE, str(net.id))
         bg_hex = net.color or eff_hex
         if bg_hex:

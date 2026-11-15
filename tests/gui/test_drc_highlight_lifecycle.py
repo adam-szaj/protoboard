@@ -37,21 +37,25 @@ def drc_window(session, qtbot):
         affected_nets=[],
         affected_components=[components[0]],
     )
-    panel = window._props_panel
+    panel = window._drc_panel
     panel.update_issues([issue])
+    from PySide6.QtWidgets import QTabWidget
+
+    tabs = next(t for t in window.findChildren(QTabWidget) if t.indexOf(panel) >= 0)
+    tabs.setCurrentWidget(panel)
     qtbot.waitExposed(window)
     return window, components
 
 
 def _click_issue(window, qtbot):
-    listing = window._props_panel._drc_list
+    listing = window._drc_panel._drc_list
     listing.scrollToItem(listing.item(0))
     qtbot.mouseClick(
         listing.viewport(),
         Qt.MouseButton.LeftButton,
         pos=listing.visualItemRect(listing.item(0)).center(),
     )
-    assert window._props_panel._active_drc_row == 0
+    assert window._drc_panel._active_drc_row == 0
     assert window._session.highlight_stack.active().source_id == "drc_panel"
 
 
@@ -82,8 +86,8 @@ def test_board_interaction_dismisses_drc_and_allows_reselect(
         )
     active = window._session.highlight_stack.active()
     assert active is None or active.source_id != "drc_panel"
-    assert window._props_panel._active_drc_row == -1
-    assert not window._props_panel._drc_list.selectedItems()
+    assert window._drc_panel._active_drc_row == -1
+    assert not window._drc_panel._drc_list.selectedItems()
     _click_issue(window, qtbot)
     assert window._board_view.composer._comp_groups[components[1]].opacity() < 1
 
@@ -107,27 +111,27 @@ def test_dismissing_drc_keeps_persistent_highlight(drc_window, qtbot):
     window._board_view.setFocus()
     qtbot.keyClick(window._board_view, Qt.Key.Key_Escape)
     assert stack.active().label == "user"
-    assert window._props_panel._active_drc_row == -1
+    assert window._drc_panel._active_drc_row == -1
 
 
 def test_panning_keeps_drc_inspection(drc_window, qtbot):
     window, _ = drc_window
     _click_issue(window, qtbot)
     qtbot.mouseClick(window._board_view.viewport(), Qt.MouseButton.MiddleButton)
-    assert window._props_panel._active_drc_row == 0
+    assert window._drc_panel._active_drc_row == 0
     assert window._session.highlight_stack.active().source_id == "drc_panel"
 
 
 def test_clicking_issue_again_turns_highlight_off(drc_window, qtbot):
     window, _ = drc_window
     _click_issue(window, qtbot)
-    listing = window._props_panel._drc_list
+    listing = window._drc_panel._drc_list
     qtbot.mouseClick(
         listing.viewport(),
         Qt.MouseButton.LeftButton,
         pos=listing.visualItemRect(listing.item(0)).center(),
     )
-    assert window._props_panel._active_drc_row == -1
+    assert window._drc_panel._active_drc_row == -1
     assert window._session.highlight_stack.active() is None
     assert window._board_view.hasFocus()
 
@@ -136,15 +140,31 @@ def test_background_drc_refresh_does_not_steal_field_focus(drc_window, qtbot):
     window, _ = drc_window
     _click_issue(window, qtbot)
     field = window._props_panel._value_edit
+    from PySide6.QtWidgets import QTabWidget
+
+    tabs = next(
+        t
+        for t in window.findChildren(QTabWidget)
+        if t.indexOf(window._props_panel) >= 0
+    )
+    tabs.setCurrentWidget(window._props_panel)
     field.setFocus()
     assert field.hasFocus()
-    window._props_panel.update_issues([])
+    window._drc_panel.update_issues([])
     assert field.hasFocus()
 
 
 def test_board_click_takes_focus_back_from_property_field(drc_window, qtbot):
     window, _ = drc_window
     field = window._props_panel._value_edit
+    from PySide6.QtWidgets import QTabWidget
+
+    tabs = next(
+        t
+        for t in window.findChildren(QTabWidget)
+        if t.indexOf(window._props_panel) >= 0
+    )
+    tabs.setCurrentWidget(window._props_panel)
     field.setFocus()
     assert field.hasFocus()
     view = window._board_view

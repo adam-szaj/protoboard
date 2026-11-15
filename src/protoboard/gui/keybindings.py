@@ -159,13 +159,20 @@ ACTION_LOCK_TOGGLE = "lock_toggle"
 # Net operations.  These delegate to the Nets editor panel — top-menu
 # entries raise the panel and invoke the panel's slot so the user can
 # rename / colour / toggle global / delete the currently selected net,
-# or create a new one.  No default shortcuts.
+# or create a new one. Net editing shortcuts are scoped to the Nets panel.
 ACTION_NET_NEW = "net_new"
 ACTION_NET_RENAME = "net_rename"
 ACTION_NET_SET_COLOR = "net_set_color"
 ACTION_NET_CLEAR_COLOR = "net_clear_color"
 ACTION_NET_TOGGLE_GLOBAL = "net_toggle_global"
 ACTION_NET_DELETE = "net_delete"
+NET_PANEL_COMMAND_IDS = {
+    ACTION_NET_NEW: "nets-panel.action.add_net",
+    ACTION_NET_RENAME: "nets-panel.action.rename_net",
+    ACTION_NET_DELETE: "nets-panel.action.delete_net",
+    ACTION_NET_SET_COLOR: "nets-panel.action.set_color",
+}
+NET_PANEL_ACTION_IDS = tuple(NET_PANEL_COMMAND_IDS)
 ACTION_PIN_ASSIGN_NET = "pin_assign_net"
 
 # Group operations that act on the active (entered) group.  Rename and

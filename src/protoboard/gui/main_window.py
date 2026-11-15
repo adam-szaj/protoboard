@@ -74,11 +74,12 @@ from protoboard.gui.actions import ALL_ACTIONS
 from protoboard.gui.board_view import BoardView
 from protoboard.gui.drc_tasks import DRCTasks
 from protoboard.gui.highlight_state import HighlightEntry
+from protoboard.gui.keymap import KeyAction, KeyMap
 from protoboard.gui.panels.components_panel import ComponentsPanel
+from protoboard.gui.panels.drc_panel import DRCPanel
 from protoboard.gui.panels.groups_panel import GroupsPanel
 from protoboard.gui.panels.layers_panel import LayersPanel
 from protoboard.gui.panels.library_panel import LibraryPanel
-from protoboard.gui.panels.netlist_panel import NetlistPanel
 from protoboard.gui.panels.nets_editor_panel import NetsEditorPanel
 from protoboard.gui.panels.performance_panel import PerformancePanel
 from protoboard.gui.panels.properties_panel import PropertiesPanel
@@ -185,25 +186,19 @@ class MainWindow(QMainWindow):
         self._board_view.tools.permanent_tools.append(self._select_tool)
         self._apply_selection_settings_to_tool(self._select_tool)
 
-        # Left dock — tabbed: Library | Netlist/BOM | Groups | Nets | Components
+        # Left dock — consolidated Library | Groups | Nets | Components
         self._library_panel = LibraryPanel(session.library, self)
         # Wire the parametric body catalogue so the placement picker
         # can offer per-package variant overrides.
         self._library_panel.set_package_families(session.package_families)
-        self._netlist_panel = NetlistPanel(self)
         self._groups_panel = GroupsPanel(self)
         self._nets_editor_panel = NetsEditorPanel(self)
         self._components_panel = ComponentsPanel(self)
-        from protoboard.gui.panels.net_inspector_panel import NetInspectorPanel
-
-        self._net_inspector_panel = NetInspectorPanel(self._board_view, self)
         left_tabs = QTabWidget()
         left_tabs.addTab(self._library_panel, "Library")
-        left_tabs.addTab(self._netlist_panel, "Netlist")
         left_tabs.addTab(self._groups_panel, "Groups")
         left_tabs.addTab(self._nets_editor_panel, "Nets")
         left_tabs.addTab(self._components_panel, "Components")
-        left_tabs.addTab(self._net_inspector_panel, "Inspector")
         left_dock = QDockWidget("", self)
         left_dock.setObjectName("left_dock")
         left_dock.setWidget(left_tabs)
@@ -215,9 +210,15 @@ class MainWindow(QMainWindow):
 
         # Properties + DRC dock (right).
         self._props_panel = PropertiesPanel(self)
+        self._drc_panel = DRCPanel(self)
+        self._drc_issues_slot = self._drc_panel.update_issues
+        self._drc_panel.update_issues(session.drc_issues)
+        properties_tabs = QTabWidget()
+        properties_tabs.addTab(self._props_panel, "Properties")
+        properties_tabs.addTab(self._drc_panel, "DRC")
         props_dock = QDockWidget("Properties / DRC", self)
         props_dock.setObjectName("props_dock")
-        props_dock.setWidget(self._props_panel)
+        props_dock.setWidget(properties_tabs)
         props_dock.setAllowedAreas(
             Qt.DockWidgetArea.LeftDockWidgetArea | Qt.DockWidgetArea.RightDockWidgetArea
         )
@@ -265,6 +266,8 @@ class MainWindow(QMainWindow):
         )
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, perf_dock)
         self.tabifyDockWidget(layers_dock, perf_dock)
+        props_dock.raise_()
+        self.resizeDocks([left_dock, props_dock], [320, 320], Qt.Orientation.Horizontal)
 
         # ── Toolbars ─────────────────────────────────────────────────────
         # Layout is loaded from ~/.config/protoboard/toolbars.yaml — the
@@ -344,7 +347,6 @@ class MainWindow(QMainWindow):
         self._library_panel.component_selected.connect(self._tool_place)
         # Panel -> board goes through the session hub (not a direct board_view
         # call): the session re-broadcasts and every panel re-syncs.
-        self._netlist_panel.instance_selected.connect(self._on_panel_component_selected)
         self._components_panel.instance_selected.connect(
             self._on_panel_component_selected
         )
@@ -359,17 +361,17 @@ class MainWindow(QMainWindow):
         session.autoroute_active_changed.connect(self._apply_autoroute_ui_lock)
         session.gui_highlight_stack.changed.connect(self._update_highlight_action)
         session.dirty_changed.connect(self._update_title)
-        session.drc_changed.connect(self._props_panel.update_issues)
+        session.drc_changed.connect(self._drc_issues_slot)
         self._props_panel.component_changed.connect(self._on_component_changed)
         self._props_panel.pin_offsets_changed.connect(self._on_pin_offsets_changed)
         self._props_panel.package_variant_changed.connect(
             self._on_package_variant_changed,
         )
         self._props_panel.appearance_changed.connect(self._on_appearance_changed)
-        self._props_panel.drc_issue_clicked.connect(self._on_drc_issue_clicked)
-        self._props_panel.board_focus_requested.connect(self._board_view.setFocus)
+        self._drc_panel.drc_issue_clicked.connect(self._on_drc_issue_clicked)
+        self._drc_panel.board_focus_requested.connect(self._board_view.setFocus)
         self._board_view.interaction_started.connect(
-            self._props_panel.clear_drc_highlight
+            self._drc_panel.clear_drc_highlight
         )
 
         self._groups_panel.group_disbanded.connect(lambda _: self._board_view.refresh())
@@ -468,6 +470,14 @@ class MainWindow(QMainWindow):
         for act in self._actions.values():
             act.setShortcutContext(Qt.ShortcutContext.WindowShortcut)
 
+        for action_id in KB.NET_PANEL_ACTION_IDS:
+            action = self._actions[action_id]
+            self.removeAction(action)
+            action.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+            self._nets_editor_panel.addAction(action)
+        self._nets_editor_panel.bind_panel_actions(self._actions)
+        self._configure_panel_keymaps()
+
         # Derived view: layer field-name → QAction, for _refresh_layer_menu().
         self._layer_actions: dict[str, QAction] = {
             field_name: self._actions[layer_action_id]
@@ -484,6 +494,41 @@ class MainWindow(QMainWindow):
         )
         self._wire_side_group: QActionGroup = self._registry.action_groups["wire_side"]
         self._wire_side_group.setExclusionPolicy(QActionGroup.ExclusionPolicy.Exclusive)
+
+    def _configure_panel_keymaps(self) -> None:
+        """Give focused panels a window map, sharing the tools' override store.
+
+        Canvas-only terminal reservations (Return/Space/Esc) stay on the board
+        map. Editors may map Return to Apply while ordinary spaces remain text.
+        """
+        store = self._board_view.tools.base_keymap.overrides_store
+        self._panel_base_keymap = KeyMap(_overrides=store)
+        for legacy_id, command_id in KB.NET_PANEL_COMMAND_IDS.items():
+            binding = self._keybindings.get(legacy_id)
+            if binding != KB.DEFAULTS[legacy_id] and command_id not in store:
+                store[command_id] = binding
+        self._nets_editor_panel.set_parent_keymap(self._panel_base_keymap)
+        self._props_panel.set_parent_keymap(self._panel_base_keymap)
+        self._sync_panel_keybindings()
+
+    def _sync_panel_keybindings(self) -> None:
+        self._panel_base_keymap.declare(
+            tuple(
+                KeyAction(
+                    f"session.action.{spec.id}",
+                    self._keybindings.get(spec.id),
+                    spec.label,
+                    final=spec.id == KB.ACTION_SAVE_AS,
+                )
+                for spec in ALL_ACTIONS
+            )
+        )
+        for legacy_id, command_id in KB.NET_PANEL_COMMAND_IDS.items():
+            binding = self._nets_editor_panel.keymap.resolve(command_id)
+            self._actions[legacy_id].setShortcuts(
+                [QKeySequence(shortcut) for shortcut in binding.split("|") if shortcut]
+            )
+        self._props_panel.refresh_shortcut_ui()
 
     def _build_menu(self) -> None:
         """Splice the dynamic menu items (Recent files, Camera Top/Bottom)
@@ -581,17 +626,17 @@ class MainWindow(QMainWindow):
         # Reconnect signals from the old session.
         self._bind_layout_changed(self._session, connect=False)
         self._session.dirty_changed.disconnect(self._update_title)
-        self._session.drc_changed.disconnect(self._props_panel.update_issues)
+        self._session.drc_changed.disconnect(self._drc_issues_slot)
         try:
-            self._props_panel.drc_issue_clicked.disconnect(self._on_drc_issue_clicked)
+            self._drc_panel.drc_issue_clicked.disconnect(self._on_drc_issue_clicked)
         except (TypeError, RuntimeError):
             pass  # not connected yet — first-time path
         self._session = session
         self._bind_layout_changed(session, connect=True)
         session.autoroute_active_changed.connect(self._apply_autoroute_ui_lock)
         session.dirty_changed.connect(self._update_title)
-        session.drc_changed.connect(self._props_panel.update_issues)
-        self._props_panel.drc_issue_clicked.connect(self._on_drc_issue_clicked)
+        session.drc_changed.connect(self._drc_issues_slot)
+        self._drc_panel.drc_issue_clicked.connect(self._on_drc_issue_clicked)
         # Reset select tool state (group stack etc.) for the new session.
         self._select_tool = SelectTool()
         self._board_view.tools.permanent_tools = [self._select_tool]
@@ -610,6 +655,7 @@ class MainWindow(QMainWindow):
         self._board_view.set_session(session)
         self._perf_panel.set_session(session)
         self._props_panel.set_session(session)
+        self._drc_panel.update_issues(session.drc_issues)
         self._tool_select()
         self._refresh_panels()
         self._update_stats()
@@ -720,9 +766,6 @@ class MainWindow(QMainWindow):
     # Refresh
     # ------------------------------------------------------------------
 
-    def _refresh_netlist(self) -> None:
-        self._netlist_panel.refresh(self._session)
-
     def _refresh_groups(self) -> None:
         self._groups_panel.refresh(self._session)
 
@@ -731,9 +774,6 @@ class MainWindow(QMainWindow):
 
     def _refresh_components(self) -> None:
         self._components_panel.refresh(self._session)
-
-    def _refresh_net_inspector(self) -> None:
-        self._net_inspector_panel.refresh(self._session)
 
     def _on_selection_changed(
         self, comp_ids: object, _wire_ids: object, _net_id: object
@@ -761,11 +801,9 @@ class MainWindow(QMainWindow):
 
     def _refresh_panels(self) -> None:
         """Debounced refresh of all sidebar panels — called via _panels_timer."""
-        self._refresh_netlist()
         self._refresh_groups()
         self._refresh_nets_editor()
         self._refresh_components()
-        self._refresh_net_inspector()
 
     def _on_nets_editor_changed(self) -> None:
         self._session.mark_dirty()
@@ -775,7 +813,7 @@ class MainWindow(QMainWindow):
         # explicitly — otherwise newly-assigned pads (and same-name siblings)
         # keep the stale, uncoloured state until the next layout edit.
         self._session.invalidate_graph()
-        self._refresh_netlist()
+        self._refresh_components()
         self._update_undo_redo()
         self._update_stats()
         self._board_view.refresh()
@@ -2083,15 +2121,19 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "Autoroute", "No nets to route.")
             return
 
-        # Collect nets to route: board selection → net inspector → all.
-        net_ids: set[uuid.UUID] | None = None
+        # The visible Nets panel owns an explicit (possibly multiple) net scope.
+        net_ids: set[uuid.UUID] | None = (
+            self._nets_editor_panel.selected_net_ids()
+            if self._nets_editor_panel.isVisible()
+            else set()
+        ) or None
         tool = self._get_select_tool()
         board_selected_ids: set[uuid.UUID] = set()
         if tool is not None:
             board_selected_ids = tool.selected_component_ids or (
                 {tool.primary_component_id} if tool.primary_component_id else set()
             )
-        if board_selected_ids:
+        if net_ids is None and board_selected_ids:
             # Collect nets for all pins of selected components.
             net_ids = set()
             for comp_id in board_selected_ids:
@@ -2104,10 +2146,6 @@ class MainWindow(QMainWindow):
                         net_ids.add(net.id)
             if not net_ids:
                 net_ids = None  # selected components have no nets — fall through
-        if net_ids is None:
-            # Fall back to Net Inspector selection, then all nets.
-            inspector_ids = self._net_inspector_panel.selected_net_ids()
-            net_ids = inspector_ids if inspector_ids else None
         self._autoroute_with_net_ids(net_ids, dialog_mode=dialog_mode)
 
     def _autoroute_force_dialog(self) -> None:
@@ -2748,6 +2786,7 @@ class MainWindow(QMainWindow):
             session=self._session,
             keymap=self._board_view.tools.base_keymap,
             keymap_tools=(self._select_tool,),
+            keymap_panels=(self._nets_editor_panel.keymap, self._props_panel.keymap),
             parent=None,
         )
         from PySide6.QtCore import Qt as _Qt
@@ -2768,6 +2807,7 @@ class MainWindow(QMainWindow):
         """
         for action_id, act in self._actions.items():
             act.setShortcut(self._ks(action_id))
+        self._sync_panel_keybindings()
 
     def _on_theme_applied(self, theme: object) -> None:
         if isinstance(theme, Theme):

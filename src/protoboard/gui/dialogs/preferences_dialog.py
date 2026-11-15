@@ -44,6 +44,7 @@ from PySide6.QtWidgets import (
 
 from protoboard.controller.app_settings import AppSettings, save_app_settings
 from protoboard.controller.view_options.theme import Theme
+from protoboard.gui import keybindings as KB
 from protoboard.gui.dialogs.routing_preferences_page import (
     RoutingPreferencesPage as _RoutingPage,
 )
@@ -134,6 +135,8 @@ class _AppShortcutsTab(QWidget):
         # which silently turns "use default" into "disabled" overrides.
         self._initial_values: dict[str, str] = {}
         for action_id in DEFAULTS:
+            if action_id in KB.NET_PANEL_ACTION_IDS:
+                continue
             display = DISPLAY_NAMES.get(action_id, action_id)
             row = self._table.rowCount()
             self._table.insertRow(row)
@@ -325,6 +328,7 @@ class _ShortcutsPage(QWidget):
         kb: KeyBindings,
         keymap: object | None = None,
         keymap_tools: tuple[object, ...] = (),
+        keymap_panels: tuple[KeyMap, ...] = (),
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -364,6 +368,10 @@ class _ShortcutsPage(QWidget):
                 if not ids:
                     continue
                 self._add_km_tab(tabs, layer, ids, category_label(ids[0]))
+            for layer in keymap_panels:
+                ids = [action.id for action in layer.known_actions()]
+                if ids:
+                    self._add_km_tab(tabs, layer, ids, category_label(ids[0]))
 
     def _add_km_tab(self, tabs: object, km: object, ids: list[str], label: str) -> None:
         assert isinstance(tabs, QTabWidget)
@@ -1317,6 +1325,7 @@ class PreferencesDialog(QDialog):
         session: object | None = None,
         keymap: object | None = None,
         keymap_tools: tuple[object, ...] = (),
+        keymap_panels: tuple[KeyMap, ...] = (),
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -1356,7 +1365,10 @@ class PreferencesDialog(QDialog):
         # Right stacked pages
         self._stack = QStackedWidget()
         self._shortcuts_page = _ShortcutsPage(
-            keybindings, keymap=keymap, keymap_tools=keymap_tools
+            keybindings,
+            keymap=keymap,
+            keymap_tools=keymap_tools,
+            keymap_panels=keymap_panels,
         )
         self._colors_page = _ColorsPage(theme)
         self._paths_page = _PathsPage(app_settings)

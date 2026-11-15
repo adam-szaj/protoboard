@@ -22,7 +22,7 @@ from protoboard.gui.panels.tree_panel_mixin import TreePanelMixin
 from protoboard.gui.panels.tree_state import preserve_tree_state
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
 
     from protoboard.domain.board.pad_state import PadIndex
     from protoboard.domain.layout.wire import Wire
@@ -30,6 +30,7 @@ if TYPE_CHECKING:
     from protoboard.domain.schematic.net import Net
     from protoboard.geometry import Point
     from protoboard.gui.board_view import BoardView
+    from protoboard.gui.session import EditorSession
 
 _COL_NAME = 0
 _COL_PINS = 1
@@ -170,67 +171,8 @@ class NetInspectorPanel(TreePanelMixin, QWidget):
         assert session is not None
         self._tree.clear()
 
-        from protoboard.services.routing.cost_analyzer import analyze_wires
-        from protoboard.services.routing.net_status import routed_net_ids
-
-        graph = session.connectivity_graph()
-        routed = routed_net_ids(session.schematic, graph)
-
-        wire_net_map = session.cached_wire_net_map()
-        net_wires: dict[uuid.UUID, list[Wire]] = {}
-        for wire in session.layout.wires:
-            nid = wire_net_map.get(wire.id)
-            if nid is not None:
-                net_wires.setdefault(nid, []).append(wire)
-
-        cm = session.routing_settings.cost_model()
-        # Snapshot the full wire list once so each per-net `analyze_wires`
-        # call sees crossings against wires from other nets.
-        all_wires = list(session.layout.wires)
-        pad_idx = session.pad_index()
-        # Pad-walk sets come from the session cache — `_walk_atoms()` only
-        # runs the very first time after a layout change, not per refresh
-        # and definitely not per net.
-        cost_under_pads = (
-            session.cached_under_component_pads()
-            if cm.get("under_component_top", 0.0) > 0.0
-            else set()
-        )
-        cost_plated_pads = (
-            session.cached_plated_through_pads()
-            if cm.get("layer_change", 0.0) > 0.0
-            else set()
-        )
-
-        unrouted_brush = QBrush(_UNROUTED_COLOR)
-
-        for net in sorted(session.schematic.nets.values(), key=lambda n: n.name):
-            wires = net_wires.get(net.id, [])
-            pin_count = len(net.pins)
-            wire_count = len(wires)
-
-            # Collect placed pin positions for this net.
-            pin_pts: list[Point] = []
-            for ref in net.pins:
-                pos = session.get_pin_position(ref.component_id, ref.pin_number)
-                if pos is not None:
-                    pin_pts.append(pos)
-
-            metrics = _compute_net_metrics(
-                wires,
-                pin_pts,
-                cost_model=cm,
-                under_component_pads=cost_under_pads,
-                plated_through_pads=cost_plated_pads,
-                all_board_wires=all_wires,
-                pad_index=pad_idx,
-                analyze_wires=analyze_wires,
-            )
-
-            item = self._make_net_item(
-                net, pin_count, wire_count, metrics, unrouted_brush, routed
-            )
-            self._tree.addTopLevelItem(item)
+        for row in net_metric_rows(session):
+            self._tree.addTopLevelItem(self._make_net_item(*row))
 
     def _make_net_item(
         self,
@@ -282,6 +224,70 @@ class NetInspectorPanel(TreePanelMixin, QWidget):
             self._session.request_select_net(net_id)
         finally:
             self._syncing = False
+
+
+def net_metric_rows(
+    session: EditorSession,
+) -> Iterator[tuple[Net, int, int, _NetMetrics, QBrush, set[uuid.UUID]]]:
+    """Compute shared Inspector/Nets statistics once per refresh."""
+    from protoboard.services.routing.cost_analyzer import analyze_wires
+    from protoboard.services.routing.net_status import routed_net_ids
+
+    graph = session.connectivity_graph()
+    routed = routed_net_ids(session.schematic, graph)
+
+    wire_net_map = session.cached_wire_net_map()
+    net_wires: dict[uuid.UUID, list[Wire]] = {}
+    for wire in session.layout.wires:
+        nid = wire_net_map.get(wire.id)
+        if nid is not None:
+            net_wires.setdefault(nid, []).append(wire)
+
+    cm = session.routing_settings.cost_model()
+    # Snapshot the full wire list once so each per-net `analyze_wires`
+    # call sees crossings against wires from other nets.
+    all_wires = list(session.layout.wires)
+    pad_idx = session.pad_index()
+    # Pad-walk sets come from the session cache — `_walk_atoms()` only
+    # runs the very first time after a layout change, not per refresh
+    # and definitely not per net.
+    cost_under_pads = (
+        session.cached_under_component_pads()
+        if cm.get("under_component_top", 0.0) > 0.0
+        else set()
+    )
+    cost_plated_pads = (
+        session.cached_plated_through_pads()
+        if cm.get("layer_change", 0.0) > 0.0
+        else set()
+    )
+
+    unrouted_brush = QBrush(_UNROUTED_COLOR)
+
+    for net in sorted(session.schematic.nets.values(), key=lambda n: n.name):
+        wires = net_wires.get(net.id, [])
+        pin_count = len(net.pins)
+        wire_count = len(wires)
+
+        # Collect placed pin positions for this net.
+        pin_pts: list[Point] = []
+        for ref in net.pins:
+            pos = session.get_pin_position(ref.component_id, ref.pin_number)
+            if pos is not None:
+                pin_pts.append(pos)
+
+        metrics = _compute_net_metrics(
+            wires,
+            pin_pts,
+            cost_model=cm,
+            under_component_pads=cost_under_pads,
+            plated_through_pads=cost_plated_pads,
+            all_board_wires=all_wires,
+            pad_index=pad_idx,
+            analyze_wires=analyze_wires,
+        )
+
+        yield net, pin_count, wire_count, metrics, unrouted_brush, routed
 
 
 # ---------------------------------------------------------------------------

@@ -1,14 +1,16 @@
 # SPDX-License-Identifier: MIT
-"""Properties panel — selected component editor + DRC list."""
+"""Properties panel — selected component editor."""
 
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QColor
+from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import (
+    QApplication,
     QComboBox,
     QDoubleSpinBox,
     QFormLayout,
@@ -16,16 +18,14 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QListWidget,
-    QListWidgetItem,
     QPushButton,
+    QScrollArea,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
-from protoboard.controller.ports.drc import DRCIssue
 from protoboard.domain.components.appearance import Appearance, parse_style
 from protoboard.domain.components.definition import ComponentDefinition
 from protoboard.domain.components.instance import ComponentInstance
@@ -39,16 +39,12 @@ from protoboard.domain.components.package.reach import effective_bend_specs
 from protoboard.domain.layout.placement import ComponentPlacement, pin_world_position
 from protoboard.errors import UnboundInstanceError
 from protoboard.geometry import Vector
+from protoboard.gui.keymap import AbstractKeyMap, KeyMap
+from protoboard.gui.panel_commands import PanelCommandHost
 from protoboard.instrumentation.debug_trace import traced
 
 if TYPE_CHECKING:
     from protoboard.gui.session import EditorSession
-
-_SEVERITY_COLORS = {
-    "error": QColor("#CC2222"),
-    "warning": QColor("#CC8800"),
-    "info": QColor("#2255AA"),
-}
 
 
 def _package_pin_detail_label(
@@ -66,7 +62,7 @@ def _package_pin_detail_label(
 
 
 class PropertiesPanel(QWidget):
-    """Shows editable fields for the selected component and DRC issues."""
+    """Shows editable fields for the selected component."""
 
     # id, refdes, value, tolerance, rotation, label_offset_x, label_offset_y
     component_changed = Signal(uuid.UUID, str, str, str, int, float, float)
@@ -77,15 +73,18 @@ class PropertiesPanel(QWidget):
     # id, Appearance or None (None = clear the per-instance style override).
     # Emitted from Apply, only when the fields differ from the shown value.
     appearance_changed = Signal(uuid.UUID, object)
-    # DRCIssue or None (None = the user clicked away or no issue selected).
-    # MainWindow translates this into HighlightStack pushes + viewport centring.
-    drc_issue_clicked = Signal(object)
-    board_focus_requested = Signal()  # user navigation, not background DRC refresh
 
     @traced()
     def __init__(self, parent: object = None) -> None:
         super().__init__(parent)  # type: ignore[arg-type]
-        layout = QVBoxLayout(self)
+        contents = QWidget()
+        layout = QVBoxLayout(contents)
+        self._scroll = QScrollArea()
+        self._scroll.setWidgetResizable(True)
+        self._scroll.setWidget(contents)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.addWidget(self._scroll)
         layout.setContentsMargins(4, 4, 4, 4)
 
         # Component properties group.
@@ -221,22 +220,98 @@ class PropertiesPanel(QWidget):
         layout.addWidget(self._geo_grp)
         self._geo_grp.setVisible(False)
 
-        # DRC group.
-        drc_grp = QGroupBox("DRC")
-        drc_layout = QVBoxLayout(drc_grp)
-        self._drc_list = QListWidget()
-        self._drc_list.setToolTip(
-            "Click an issue to highlight the affected nets / wires / "
-            "components and centre the view on the problem.  Click again "
-            "to clear the highlight."
-        )
-        self._drc_list.itemClicked.connect(self._on_drc_item_clicked)
-        # Tracks which issue (by row index) is currently "active" so a
-        # second click on the same row toggles the highlight off.
-        self._active_drc_row: int = -1
-        drc_layout.addWidget(self._drc_list)
-        layout.addWidget(drc_grp)
         layout.addStretch()
+        self._popup_return = False
+        self._command_host = PanelCommandHost(
+            self,
+            self.key_actions(),
+            self.command_table(),
+            accepts_event=self._accepts_command_event,
+        )
+        self.refresh_shortcut_ui()
+
+    @property
+    def keymap(self) -> KeyMap:
+        return self._command_host.keymap
+
+    def set_parent_keymap(self, parent: AbstractKeyMap) -> None:
+        self._command_host.set_parent_keymap(parent)
+        self.refresh_shortcut_ui()
+
+    def refresh_shortcut_ui(self) -> None:
+        shortcut = self.keymap.resolve_display("properties-panel.action.apply")
+        self._apply_btn.setToolTip(
+            f"Apply component changes ({shortcut})"
+            if shortcut
+            else "Apply component changes"
+        )
+
+    def key_actions(self) -> dict[str, str | None]:
+        return {"properties-panel.action.apply": "Return|Enter"}
+
+    def command_table(self) -> dict[str, Callable[[], object]]:
+        return {"properties-panel.action.apply": self._apply_from_keyboard}
+
+    def _apply_from_keyboard(self) -> None:
+        for spin in self.findChildren(QDoubleSpinBox):
+            spin.interpretText()
+        self._on_apply()
+
+    def _editable_fields(self) -> list[QWidget]:
+        # Bend widgets are read-only labels; lead offsets are edited on the board.
+        fields: list[QWidget] = [
+            self._refdes_edit,
+            self._value_edit,
+            self._tolerance_edit,
+            self._rotation_combo,
+            self._label_x_spin,
+            self._label_y_spin,
+            self._body_variant_combo,
+            self._style_color_edit,
+            self._style_radius_edit,
+        ]
+        fields.extend(
+            edit for edit in self._param_widgets.values() if not edit.isReadOnly()
+        )
+        return fields
+
+    def focusNextPrevChild(self, next: bool) -> bool:
+        fields = [
+            field
+            for field in self._editable_fields()
+            if field.isVisible() and field.isEnabled()
+        ]
+        if not fields:
+            return super().focusNextPrevChild(next)
+        focused = QApplication.focusWidget()
+        index = -1 if next else 0
+        for i, field in enumerate(fields):
+            if focused is not None and (
+                field is focused or field.isAncestorOf(focused)
+            ):
+                index = i
+                break
+        target = fields[(index + (1 if next else -1)) % len(fields)]
+        target.setFocus(
+            Qt.FocusReason.TabFocusReason if next else Qt.FocusReason.BacktabFocusReason
+        )
+        self._scroll.ensureWidgetVisible(target)
+        return True
+
+    def _end_popup_return(self) -> None:
+        self._popup_return = False
+
+    def _accepts_command_event(self, event: QKeyEvent) -> bool:
+        if not self.keymap.matches(
+            event.key(), event.modifiers(), "properties-panel.action.apply"
+        ):
+            return False
+        if QApplication.activePopupWidget() is not None:
+            # Qt closes a combo popup before propagating its key to the combo.
+            # Preserve the popup gesture until this dispatch has finished.
+            self._popup_return = True
+            QTimer.singleShot(0, self._end_popup_return)
+        return not self._popup_return
 
     # ------------------------------------------------------------------
 
@@ -347,54 +422,6 @@ class PropertiesPanel(QWidget):
         self._rebuild_parameters(None, None, {})
         self._geo_table.setRowCount(0)
         self._geo_grp.setVisible(False)
-
-    @traced()
-    def update_issues(self, issues: list[DRCIssue]) -> None:
-        # Refreshing the list invalidates any previously selected row;
-        # tell the listener to clear its highlight so we don't leave a
-        # stale entry on the HighlightStack.
-        self.clear_drc_highlight()
-        self._drc_list.clear()
-        if not issues:
-            item = QListWidgetItem("✓ No issues")
-            item.setForeground(QColor("#228822"))
-            self._drc_list.addItem(item)
-            return
-        for issue in issues:
-            item = QListWidgetItem(f"[{issue.code}] {issue.message}")
-            item.setForeground(_SEVERITY_COLORS.get(issue.severity, QColor()))
-            # Stash the issue on the item so click handlers can recover
-            # affected_nets / affected_wires / affected_components without
-            # re-indexing.
-            item.setData(Qt.ItemDataRole.UserRole, issue)
-            self._drc_list.addItem(item)
-
-    def clear_drc_highlight(self) -> None:
-        """End DRC inspection and make the same row selectable again."""
-        if self._active_drc_row < 0:
-            return
-        self._active_drc_row = -1
-        self._drc_list.clearSelection()
-        self.drc_issue_clicked.emit(None)
-
-    @traced()
-    def _on_drc_item_clicked(self, item: QListWidgetItem) -> None:
-        """Toggle highlight for the clicked DRC issue.
-
-        First click on a row → emit ``drc_issue_clicked(issue)``; second
-        click on the same row → emit ``drc_issue_clicked(None)`` (the
-        listener treats None as "clear my transient highlight").
-        """
-        issue = item.data(Qt.ItemDataRole.UserRole)
-        if not isinstance(issue, DRCIssue):
-            return  # the "✓ No issues" sentinel item
-        clicked_row = self._drc_list.row(item)
-        if clicked_row == self._active_drc_row:
-            self.clear_drc_highlight()
-        else:
-            self._active_drc_row = clicked_row
-            self.drc_issue_clicked.emit(issue)
-        self.board_focus_requested.emit()
 
     # ------------------------------------------------------------------
     # Pin offsets section
@@ -736,32 +763,6 @@ class PropertiesPanel(QWidget):
         if valid and new_appearance != self._shown_appearance:
             self._shown_appearance = new_appearance
             self.appearance_changed.emit(self._current_id, new_appearance)
-
-
-class DRCPanel(QWidget):
-    """Standalone DRC panel (kept for backward compat with session.drc_changed)."""
-
-    @traced()
-    def __init__(self, parent: object = None) -> None:
-        super().__init__(parent)  # type: ignore[arg-type]
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(4, 4, 4, 4)
-        layout.addWidget(QLabel("DRC"))
-        self._list = QListWidget()
-        layout.addWidget(self._list)
-
-    @traced()
-    def update_issues(self, issues: list[DRCIssue]) -> None:
-        self._list.clear()
-        if not issues:
-            item = QListWidgetItem("✓ No issues")
-            item.setForeground(QColor("#228822"))
-            self._list.addItem(item)
-            return
-        for issue in issues:
-            item = QListWidgetItem(f"[{issue.code}] {issue.message}")
-            item.setForeground(_SEVERITY_COLORS.get(issue.severity, QColor()))
-            self._list.addItem(item)
 
 
 # ---------------------------------------------------------------------------

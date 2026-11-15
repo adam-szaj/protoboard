@@ -131,7 +131,6 @@ def _add_net_with_pin(
     sess.schematic.add_pin_to_net(PinRef(component_id=inst.id, pin_number=1), net.id)
     sess.invalidate_graph()
     mw._refresh_nets_editor()
-    mw._refresh_net_inspector()
     return net
 
 
@@ -356,7 +355,7 @@ def test_component_selection_does_not_choose_arbitrary_net(main_window):
     assert tool._primary_net_id() is None
 
 
-@pytest.mark.parametrize("panel_name", ["nets", "inspector"])
+@pytest.mark.parametrize("panel_name", ["nets"])
 @pytest.mark.parametrize("net_index", [0, 1])
 def test_real_net_row_click_and_delayed_refresh_keep_same_row(
     main_window, qtbot, panel_name, net_index
@@ -365,11 +364,7 @@ def test_real_net_row_click_and_delayed_refresh_keep_same_row(
 
     _, nets = _place_two_net_resistor(main_window)
     main_window._refresh_panels()
-    panel = (
-        main_window._nets_editor_panel
-        if panel_name == "nets"
-        else main_window._net_inspector_panel
-    )
+    panel = main_window._nets_editor_panel
     for tabs in main_window.findChildren(QTabWidget):
         if tabs.indexOf(panel) >= 0:
             tabs.setCurrentWidget(panel)
@@ -401,7 +396,7 @@ def test_real_net_row_click_and_delayed_refresh_keep_same_row(
     ]
 
 
-@pytest.mark.parametrize("panel_attr", ["_components_panel", "_netlist_panel"])
+@pytest.mark.parametrize("panel_attr", ["_components_panel"])
 def test_component_panel_requests_follow_replaced_session(main_window, panel_attr):
     old_session = main_window._session
     new_session = EditorSession(board=_make_perfboard(), library=old_session.library)
@@ -420,9 +415,7 @@ def test_component_panel_requests_follow_replaced_session(main_window, panel_att
     "panel_attr",
     [
         "_components_panel",
-        "_netlist_panel",
         "_nets_editor_panel",
-        "_net_inspector_panel",
         "_props_panel",
     ],
 )
