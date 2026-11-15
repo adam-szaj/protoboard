@@ -59,7 +59,7 @@ _SAMPLES: list[tuple[str, str, str | None]] = [
     ("disc_radial", "C", None),  # 2-pin disc
     ("smd_chip", "C", "chip-smd/imperial/0805"),  # 2-pin surface-mount prism
     ("prism_sil_header", "PinHeader_1x05", None),  # single-row → bbox path
-    ("prism_sil_jst", "JST_PH_3pin", None),  # single-row connector → bbox
+    ("prism_sil_jst", "JST_XH_3pin", None),  # single-row connector → bbox
     ("prism_sil_rnet", "R_Net_8", None),  # single-row network → bbox
     ("prism_dip", "74HC00", None),  # two-column DIP → silhouette
     ("prism_to220", "7805", None),  # 3-pin regulator prism

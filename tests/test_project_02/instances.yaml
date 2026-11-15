@@ -11,14 +11,14 @@ instances:
   id: 84f8c4fc-7e11-4e12-abf2-3ad59c1cfca1
   refdes: D1
   value: 1N4001
-- definition_ref: JST_PH_2pin
+- definition_ref: JST_XH_2pin
   id: bce0ee50-9b23-41d3-842b-65c9ee8d3467
   refdes: J3
-  value: JST_PH_2pin
-- definition_ref: JST_PH_2pin
+  value: JST_XH_2pin
+- definition_ref: JST_XH_2pin
   id: c291bdee-3b1d-405f-9ffd-e15123ead860
   refdes: J4
-  value: JST_PH_2pin
+  value: JST_XH_2pin
 - definition_ref: BC547
   id: 9ca68098-bde6-4b8c-817f-aa2fcd441162
   refdes: Q1

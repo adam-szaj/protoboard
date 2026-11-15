@@ -383,7 +383,7 @@ class TestDefaultProvider:
     def test_connector_reports_kind(self, lib_and_cat) -> None:
         lib, cat = lib_and_cat
         provider = DefaultFootprintChoiceProvider(cat)
-        for name in ("PinHeader", "JST_PH"):
+        for name in ("PinHeader", "JST_XH"):
             opts = provider.options(lib.get(name))
             assert len(opts) == 1 and opts[0].is_kind, name
 

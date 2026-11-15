@@ -131,16 +131,16 @@ class TestParametricPlacement:
     ) -> None:
         base = dataclasses.replace(
             main_window._session.components["R"],
-            name="JST_PH",
+            name="JST_XH",
             parametric_pins=True,
         )
         concrete = dataclasses.replace(
             base,
-            name="JST_PH_4pin",
+            name="JST_XH_4pin",
             package_options=(
                 PackageOption(
                     name="default",
-                    ref="JST_PH_4pin-package/std",
+                    ref="JST_XH_4pin-package/std",
                     pin_map=base.package_options[0].pin_map,
                 ),
             ),
@@ -153,7 +153,7 @@ class TestParametricPlacement:
         tools: list[PlaceTool] = []
         monkeypatch.setattr(main_window._board_view, "set_tool", tools.append)
 
-        main_window._tool_place(base.name, "JST_PH-package/std")
+        main_window._tool_place(base.name, "JST_XH-package/std")
 
         assert tools[0]._definition_ref == concrete.name
         assert tools[0]._package_variant == concrete.package_options[0].ref

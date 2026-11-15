@@ -1,16 +1,16 @@
 instances:
-- definition_ref: JST_PH_2pin
+- definition_ref: JST_XH_2pin
   id: b2c17760-4de7-4a10-96b9-d1125eecfd47
   refdes: J1
-  value: JST_PH_2pin
-- definition_ref: JST_PH_2pin
+  value: JST_XH_2pin
+- definition_ref: JST_XH_2pin
   id: ada491b8-9eae-4a86-ab62-fe03cd4b4e07
   refdes: J2
-  value: JST_PH_2pin
-- definition_ref: JST_PH_2pin
+  value: JST_XH_2pin
+- definition_ref: JST_XH_2pin
   id: e9fa6d9c-65dc-4505-8f6f-241915c9480f
   refdes: J3
-  value: JST_PH_2pin
+  value: JST_XH_2pin
 - definition_ref: JST_XH_5pin
   id: 38d2d3d4-3583-4722-b230-4e9c25211f05
   refdes: J4
