@@ -2311,13 +2311,23 @@ class SelectTool(ControllerTool):
     def key_claims(self) -> tuple[tuple[str, Callable[[], bool]], ...]:
         """Contextual key claims (see :meth:`ToolSurface.wants_key` for the veto).
 
-        Delete acts on the current selection — claimed so the global delete
-        action doesn't shadow the tool's handler.  Pick-confirm / cancel / undo
-        (Enter / Esc / Backspace) are raw, non-action keys that aren't global
+        Selection commands take precedence over window actions while something
+        is selected (in particular, R arms rotation rather than immediately
+        rotating components through the global QAction). Pick-confirm / cancel /
+        undo (Enter / Esc / Backspace) are raw, non-action keys that aren't global
         shortcuts, so they reach the tool anyway and need no claim here.  The
         wire-edit op-key claims live on the WireEditTool's own layer.
         """
-        return ((SELECT_ACTION_DELETE, self._has_selection),)
+        return tuple(
+            (action_id, self._has_selection)
+            for action_id in (
+                SELECT_ACTION_DELETE,
+                SELECT_ACTION_EDIT,
+                SELECT_ACTION_ROTATE,
+                SELECT_ACTION_MOVE,
+                SELECT_ACTION_FLIP,
+            )
+        )
 
     def _has_selection(self) -> bool:
         return not self._selection.is_empty()

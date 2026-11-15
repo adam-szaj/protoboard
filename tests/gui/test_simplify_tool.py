@@ -18,6 +18,12 @@ from protoboard.gui.tools.simplify_preview import QtSimplifyPreview
 from tests.gui.input_helpers import key_inp, pointer
 
 
+def test_simplify_cannot_be_activated_during_autoroute(board_view, session) -> None:
+    session.set_autoroute_active(True)
+    board_view.set_tool(SimplifyTool())
+    assert board_view.active_tool is None
+
+
 def _draft_items(tool: SimplifyTool) -> list[object]:
     """The live draft-overlay items (via the Qt preview)."""
     pv = tool.draft_preview

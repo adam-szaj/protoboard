@@ -398,32 +398,22 @@ class SelectTool(
 
 
 class SimplifyTool(
-    _SimplifyTool, _GuiToolBase
+    _SimplifyTool, SelectTool
 ):  # pyright: ignore[reportIncompatibleMethodOverride, reportIncompatibleVariableOverride]
     """SimplifyTool with the default Qt draft-overlay preview.
 
-    ``on_key`` translates ``[Esc]`` to the shared cancel command.
-
-    ``_SimplifyTool`` extends the *pure controller* ``SelectTool``
-    (``controller.tools.select_tool.SelectTool``), not this module's
-    Qt-composed one — so ``gui_tools.SelectTool.activate``'s preview/overlays
-    injection is not in this class's MRO; both use the shared configuration.
+    Inherit the GUI selection lifecycle and key dispatch as well as the
+    controller's simplify behaviour. Selection shortcuts must work in both
+    modes; the controller's virtual cancel also clears the simplify draft.
     """
 
     def activate(self, session: object, view: object) -> None:
         gui_view = _gui_view(view)
-        _configure_selection_tool(self, gui_view)
-        super().activate(session, view)  # type: ignore[arg-type]
-        self._overlays = TransformOverlays(gui_view)
+        super().activate(session, view)
         if not self._draft_preview_injected:
             from protoboard.gui.tools.simplify_preview import QtSimplifyPreview
 
             self._draft_preview = QtSimplifyPreview(gui_view.scene, _theme_fn(self))
-
-    def on_key(self, inp: KeyInput) -> bool:
-        if inp.key == Qt.Key.Key_Escape:
-            return self.cancel()
-        return super().on_key(inp)
 
 
 # ---------------------------------------------------------------------------

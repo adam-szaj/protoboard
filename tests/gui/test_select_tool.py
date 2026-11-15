@@ -21,7 +21,7 @@ from protoboard.geometry import Point
 from protoboard.gui.board_view import BoardView
 from protoboard.gui.board_view_tool import ToolSurface
 from protoboard.gui.session import EditorSession
-from protoboard.gui.tools.gui_tools import PlaceTool, SelectTool
+from protoboard.gui.tools.gui_tools import PlaceTool, SelectTool, SimplifyTool
 from protoboard.gui.tools.select_preview import QtSelectPreview
 from tests.gui.input_helpers import key_inp, pointer
 
@@ -443,13 +443,15 @@ class TestRubberBand:
 
 
 class TestRotate:
+    @pytest.mark.parametrize("tool_type", [SelectTool, SimplifyTool])
     def test_r_arms_then_steps_rotation(
-        self, board_view: BoardView, session: EditorSession
+        self, board_view: BoardView, session: EditorSession, tool_type
     ) -> None:
         # [R] on SelectTool ARMS float-rotate (swapping to ArmedTransformTool);
         # a second [R] there steps 90°.
         inst = _place(board_view, session, 0.5, 0.5)
-        tool = _v2(board_view)
+        tool = tool_type()
+        board_view.set_tool(tool)
         _press(tool, 0.5, 0.5)
         before = session.layout.placements[inst.id].rotation
         _key(tool, Qt.Key.Key_R)  # arm → active tool is now ArmedTransformTool

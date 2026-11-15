@@ -8,6 +8,7 @@ import dataclasses
 from pathlib import Path
 
 import pytest
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QKeySequence
 
 from protoboard.controller.app_settings import AppSettings
@@ -19,6 +20,7 @@ from protoboard.domain.components.definition import PackageOption
 from protoboard.gui import keybindings as KB
 from protoboard.gui.main_window import MainWindow
 from protoboard.gui.session import EditorSession
+from protoboard.gui.tools.gui_tools import SelectTool, SimplifyTool
 from protoboard.services.library.loader import load_library
 
 _LIBRARY_DIR = Path(__file__).parent.parent / "fixtures" / "library"
@@ -52,6 +54,9 @@ def _isolate_keybindings_file(tmp_path, monkeypatch):
     """
     fake_path = tmp_path / "keybindings.yaml"
     monkeypatch.setattr(KB, "_KEYBINDINGS_PATH", fake_path)
+    from protoboard import paths
+
+    monkeypatch.setattr(paths, "KEYBINDINGS_V2_FILE", tmp_path / "keybindings_v2.yaml")
 
 
 @pytest.fixture()
@@ -71,6 +76,46 @@ def _action(window: MainWindow, label: str) -> QAction:
     ]
     assert len(matches) == 1, f"expected one QAction labelled {label!r}"
     return matches[0]
+
+
+@pytest.mark.parametrize("tool_type", [SelectTool, SimplifyTool])
+@pytest.mark.parametrize("rebound", [False, True])
+@pytest.mark.parametrize(
+    "key, method, action_id",
+    [
+        (Qt.Key.Key_E, "_begin_edit_selected", "select-tool.action.edit"),
+        (Qt.Key.Key_R, "arm_rotate", "select-tool.action.rotate"),
+        (Qt.Key.Key_G, "arm_move", "select-tool.action.move"),
+    ],
+)
+def test_selection_shortcuts_reach_active_tool(
+    main_window, qtbot, monkeypatch, tool_type, key, method, action_id, rebound
+) -> None:
+    import uuid
+
+    from protoboard.controller.selection.adapters import WireSelectable
+    from protoboard.domain.layout.wire import Wire
+    from protoboard.geometry import Point
+
+    view = main_window._board_view
+    wire = Wire(id=uuid.uuid4(), path=[Point(0.5, 0.5), Point(2.5, 0.5)], side="top")
+    main_window._session.layout.wires.append(wire)
+    tool = tool_type()
+    view.set_tool(tool)
+    tool._selection.set(WireSelectable(wire=wire))
+    calls = []
+    monkeypatch.setattr(tool, method, lambda: calls.append(method))
+    if rebound:
+        view.keymap.set_override(action_id, "Q")
+        # A competing window action must not shadow the active tool's override.
+        main_window._actions[KB.ACTION_TOOL_ROUTE].setShortcut(QKeySequence("Q"))
+        key = Qt.Key.Key_Q
+    main_window.show()
+    main_window.activateWindow()
+    view.setFocus()
+    qtbot.waitUntil(main_window.isActiveWindow)
+    qtbot.keyClick(view, key)
+    assert calls == [method]
 
 
 class TestActionRegistry:

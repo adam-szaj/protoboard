@@ -152,7 +152,7 @@ class ToolHost:
         if tool is not None and view.session.autoroute_active:
             from protoboard.gui.tools.gui_tools import SelectTool as _ST
 
-            if not isinstance(tool, _ST):
+            if type(tool) is not _ST:
                 tool = None
         if self._active_tool is not None:
             self._active_tool.deactivate()
