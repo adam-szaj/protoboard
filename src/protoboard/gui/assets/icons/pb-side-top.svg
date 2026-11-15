@@ -1,0 +1,5 @@
+<!-- SPDX-License-Identifier: MIT -->
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#202428" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+  <title>Side Top</title>
+  <path d="m3 12 9-5 9 5-9 5ZM3 17l9 5 9-5M12 10V2m-3 3 3-3 3 3"/>
+</svg>

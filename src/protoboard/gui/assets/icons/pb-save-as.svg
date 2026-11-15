@@ -1,0 +1,5 @@
+<!-- SPDX-License-Identifier: MIT -->
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#202428" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+  <title>Save As</title>
+  <path d="M11 21H3V3h14l4 4v3M7 3v6h10V3"/><path d="m12 18 7-7 3 3-7 7h-3Zm5-5 3 3"/>
+</svg>

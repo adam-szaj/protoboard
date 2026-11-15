@@ -1,0 +1,23 @@
+# Application and command icons
+
+The original SVG artwork is licensed under the project's MIT license.
+
+[Preview on light and dark backgrounds](images/icons-preview.svg)
+
+- `src/protoboard/gui/assets/icons/pb-*.svg`: 34 toolbar/menu icons, 24 × 24
+  viewBox, 1.75-unit rounded strokes and transparent backgrounds.
+- `src/protoboard/gui/assets/icons/protoboard.svg`: application/window icon,
+  a green pad grid with a gold routed wire, 64 × 64 viewBox.
+- `src/protoboard/gui/actions.py`: `_ACTION_ICONS` assigns artwork to symbolic
+  action identifiers. Every default toolbar action has an icon. Existing
+  labels, tooltips, shortcuts and toolbar arrangements remain available.
+- `src/protoboard/gui/icons.py`: loads bundled artwork. The SVG's `#202428`
+  stroke is replaced with the current Qt button-text colour when painting;
+  disabled and selected icons use their corresponding palette colours.
+  `QIconEngine` paints the vector artwork at the requested size, including
+  high-DPI displays. Other icon names still resolve through the desktop theme.
+- `src/protoboard/app.py`: sets the application icon before opening dialogs.
+
+Assets live inside the Python package so wheel installations include them.
+To add a command icon, create a `pb-<name>.svg` in the same style and add an
+entry to `_ACTION_ICONS`. Keep the `#202428` stroke for palette adaptation.

@@ -1,0 +1,5 @@
+<!-- SPDX-License-Identifier: MIT -->
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#202428" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+  <title>Simplify</title>
+  <path d="m3 6 5-3 4 6 4-6 5 3" stroke-dasharray="2 3"/><path d="M4 18h16m-4-4 4 4-4 4"/>
+</svg>

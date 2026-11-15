@@ -18,6 +18,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 from protoboard.controller.app_settings import load_app_settings
 from protoboard.gui import recent_projects
 from protoboard.gui.dialogs.welcome_dialog import WelcomeDialog
+from protoboard.gui.icons import application_icon
 from protoboard.gui.main_window import MainWindow
 from protoboard.gui.session import EditorSession
 from protoboard.logging_config import configure_logging
@@ -156,6 +157,7 @@ def main() -> None:
 
     app = QApplication([sys.argv[0]] + remaining)
     app.setApplicationName("Protoboard Designer")
+    app.setWindowIcon(application_icon())
     # Prevent automatic quit when the last dialog closes before the main
     # window appears (welcome screen → new project dialog chain).
     app.setQuitOnLastWindowClosed(False)

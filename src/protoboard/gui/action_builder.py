@@ -32,12 +32,13 @@ from dataclasses import dataclass, field
 from typing import cast
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QAction, QActionGroup, QIcon, QKeySequence
+from PySide6.QtGui import QAction, QActionGroup, QKeySequence
 from PySide6.QtWidgets import QMainWindow, QMenu, QMenuBar, QToolBar
 
 from protoboard.errors import ActionRegistrationError
 from protoboard.gui import keybindings as KB
 from protoboard.gui.actions import ActionSpec, MenuPath, ToolbarGroup
+from protoboard.gui.icons import load_icon
 
 # ---------------------------------------------------------------------------
 # Registry
@@ -162,7 +163,7 @@ def build_actions(
         if spec.tooltip is not None:
             action.setToolTip(spec.tooltip)
         if spec.icon is not None:
-            action.setIcon(QIcon.fromTheme(spec.icon))
+            action.setIcon(load_icon(spec.icon))
         shortcut_str = keybindings.get(spec.id)
         if shortcut_str:
             action.setShortcut(QKeySequence(shortcut_str))

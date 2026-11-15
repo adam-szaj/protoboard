@@ -83,7 +83,7 @@ class ActionSpec:
         checkable: True for toggle-style QActions (e.g. layer visibility).
         enabled: Initial enabled state.  Most actions stay enabled and
             rely on context updates from session signals.
-        icon: Theme icon name (``QIcon.fromTheme(name)``) or ``None`` for
+        icon: Bundled SVG name (``pb-*``), desktop theme name, or ``None`` for
             text-only.  The toolbar builder falls back to first-letter text for
             icon-less actions added to a user-customised toolbar.
         tooltip: Optional ``setToolTip`` string.  Falls back to label.
@@ -1012,6 +1012,56 @@ _ACTION_SPECS: tuple[ActionSpec, ...] = (
 )
 
 
+_ACTION_ICONS: dict[str, str] = {
+    KB.ACTION_TOOL_SELECT: "select",
+    KB.ACTION_TOOL_ROUTE: "route",
+    KB.ACTION_TOOL_CUT: "cut",
+    KB.ACTION_TOOL_SIMPLIFY: "simplify",
+    KB.ACTION_CAMERA_TOGGLE: "camera-toggle",
+    KB.ACTION_MIRROR_H: "mirror-h",
+    KB.ACTION_MIRROR_V: "mirror-v",
+    KB.ACTION_ZOOM_IN: "zoom-in",
+    KB.ACTION_ZOOM_OUT: "zoom-out",
+    KB.ACTION_FIT_AREA: "fit-area",
+    KB.ACTION_FIT_BOARD: "fit-board",
+    KB.ACTION_FIT_SELECTION: "fit-selection",
+    KB.ACTION_WIRE_TOGGLE_INSULATED: "insulated",
+    KB.ACTION_WIRE_SET_INSULATED: "insulated",
+    KB.ACTION_WIRE_SET_BARE: "bare",
+    KB.ACTION_WIRE_SIDE_TOP: "side-top",
+    KB.ACTION_WIRE_SIDE_BOTTOM: "side-bottom",
+    KB.ACTION_WIRE_MOVE_TO_TOP: "side-top",
+    KB.ACTION_WIRE_MOVE_TO_BOTTOM: "side-bottom",
+    KB.ACTION_WIRE_FLIP: "camera-toggle",
+    KB.ACTION_FOCUS_LIBRARY: "add-component",
+    KB.ACTION_DELETE: "delete",
+    KB.ACTION_ROTATE_CW: "rotate-cw",
+    KB.ACTION_ROTATE_CCW: "rotate-ccw",
+    KB.ACTION_RUN_DRC: "drc",
+    KB.ACTION_AUTOROUTE: "autoroute",
+    KB.ACTION_AUTOROUTE_DIALOG: "autoroute",
+    KB.ACTION_AUTOROUTE_NO_DIALOG: "autoroute",
+    KB.ACTION_GROUP_AUTOROUTE: "autoroute",
+    KB.ACTION_SAVE: "save",
+    KB.ACTION_SAVE_AS: "save-as",
+    KB.ACTION_UNDO: "undo",
+    KB.ACTION_REDO: "redo",
+    KB.ACTION_GROUP: "group",
+    KB.ACTION_UNGROUP: "ungroup",
+    KB.ACTION_WIRE_EDIT: "wire-edit",
+    KB.ACTION_WIRE_CONVERT_TO_WIRE_PIN: "wire-pin",
+    KB.ACTION_LOCK_TOGGLE: "lock",
+    KB.ACTION_PREFERENCES: "settings",
+    KB.ACTION_IMPORT_KICAD_NET: "import",
+    KB.ACTION_EXPORT_KICAD_NET: "export",
+    KB.ACTION_EXPORT_SVG: "export",
+    KB.ACTION_EXPORT_PDF: "export",
+    KB.ACTION_EXPORT_PDF_TEMPLATE: "export",
+    KB.ACTION_EXPORT_PNG: "export",
+    KB.ACTION_EXPORT_BOM: "export",
+}
+
+
 def _category(spec: ActionSpec) -> str:
     """Group actions by their top-level menu, with a stable orphan bucket."""
     return spec.menu_path[0] if spec.menu_path else "Other"
@@ -1022,6 +1072,7 @@ ALL_ACTIONS: tuple[ActionSpec, ...] = tuple(
         spec,
         default_shortcut=_DEFAULT_SHORTCUTS[spec.id],
         category=_category(spec),
+        icon=f"pb-{_ACTION_ICONS[spec.id]}" if spec.id in _ACTION_ICONS else spec.icon,
     )
     for spec in _ACTION_SPECS
 )
