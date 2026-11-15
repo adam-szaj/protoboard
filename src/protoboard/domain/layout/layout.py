@@ -526,7 +526,7 @@ class Layout:
         wires), the layout is unchanged and ``None`` is returned.
         """
         joint = self.knots.get(knot_id)
-        if not isinstance(joint, JointKnot):
+        if not isinstance(joint, JointKnot) or not joint.auto:
             _log.debug(
                 "collapse_joint.skip", reason="not_jointknot", knot_id=str(knot_id)[:8]
             )

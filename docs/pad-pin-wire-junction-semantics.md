@@ -252,6 +252,9 @@ isolates it). See *Pad modifiers (kapton)* below.
 
 ## Wire-pin (virtual goldpin)
 
+In the physical-pin rules above, wire-pin means `type=terminal`. The
+`type=joint` role described below retains pad-joint semantics.
+
 A **wire-pin** is a virtual single-pin component representing the
 endpoint of a wire as a stable solder point. Logical equivalent of a
 1×01 pin-header (goldpin); physically just a piece of wire soldered into
@@ -281,7 +284,7 @@ the wire-pin.
 
 A wire-pin is **tightly coupled to the wire**:
 
-- wire deleted → wire-pin deleted,
+- last incident wire deleted → wire-pin deleted,
 - wire endpoint moved → wire-pin removed from the old position.
 
 A wire-pin is *not* an independent project object like a
@@ -292,6 +295,42 @@ A wire-pin is *not* an independent project object like a
 `WirePinKnot` is a third `Knot` kind next to `PinKnot` and `JointKnot`,
 backed by `WirePinItem` in `PadIndex`. The visualisation paints the pad
 in the net colour with a small inner mark (no component body).
+
+---
+
+## Joint wire-pins and automatic reduction
+
+The Properties panel exposes wire hubs using two editable fields:
+
+- `type=terminal`: the existing physical wire-pin (`WirePinKnot`).
+- `type=joint`: a structural solder junction (`JointKnot`), shown by an
+  isosceles triangle centred on the pad in the net colour.
+- `auto`: controls automatic reduction of a joint, not its electrical role.
+
+Routing from or to the interior pad of an existing same-net wire splits
+that wire and creates the same automatic joint in both directions. A
+component pin remains the hub when one exists. Finishing on a free pad
+still creates a terminal.
+
+An automatic joint adds no physical pin, cross-side conductivity, routing
+obstacle, pin proximity cost, or pin stop for route splitting/altback.
+The real pad and incident wires continue to determine those behaviours.
+Setting `auto=false` preserves the joint without changing these rules.
+
+After branch removal, an `auto=true` joint with two compatible wires is
+removed and the wires merge. Insulation must agree; differing sides require
+an actual plated-through pad. A permanent joint or incompatible wires
+remain separate. Removing the last incident wire removes the hub.
+
+Select an incident wire to edit a joint in Properties. The Point selector
+chooses the endpoint when more than one is available. Apply/Enter changes
+Type and Auto atomically, with undo/redo. Converting to a terminal requires
+a plated-through pad without another interfering object. Enabling Auto
+on an already redundant joint also attempts reduction.
+
+YAML retains existing `joint` and `wire_pin` knot kinds and additionally
+stores `type` and `auto`. Older joints default to automatic, older terminals
+to nonautomatic. A joint remains structural even after Auto is disabled.
 
 ---
 

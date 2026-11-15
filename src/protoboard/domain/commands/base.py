@@ -18,6 +18,7 @@ if TYPE_CHECKING:
     from protoboard.domain.components.definition import ComponentDefinition
     from protoboard.domain.components.instance import ComponentInstance
     from protoboard.domain.layout.layout import Layout
+    from protoboard.domain.layout.wire_utils import CollapseRecord
     from protoboard.domain.schematic.schematic import Schematic
 
 _log = structlog.get_logger(__name__)
@@ -111,6 +112,7 @@ class MacroCommand(Command[T], Generic[T]):
     ) -> None:
         self._commands = list(commands)
         self.description = description
+        self._joint_collapses: list[tuple[Layout, CollapseRecord]] = []
 
     @property
     def allowed_during_autoroute(self) -> bool:  # type: ignore[override]
@@ -118,6 +120,20 @@ class MacroCommand(Command[T], Generic[T]):
         return all(c.allowed_during_autoroute for c in self._commands)
 
     def apply(self, state: T) -> None:
+        from protoboard.domain.layout.joint_reduction import joint_reduction_batch
+
+        applied_all = False
+        try:
+            with joint_reduction_batch() as self._joint_collapses:
+                self._apply_commands(state)
+                applied_all = True
+        except Exception:
+            if applied_all:
+                for cmd in reversed(self._commands):
+                    cmd.revert(state)
+            raise
+
+    def _apply_commands(self, state: T) -> None:
         applied: list[Command[T]] = []
         for i, cmd in enumerate(self._commands):
             try:
@@ -176,6 +192,10 @@ class MacroCommand(Command[T], Generic[T]):
             applied.append(cmd)
 
     def revert(self, state: T) -> None:
+        from protoboard.domain.layout.wire_utils import restore_collapse
+
+        for layout, record in reversed(self._joint_collapses):
+            restore_collapse(layout, record)
         for cmd in reversed(self._commands):
             cmd.revert(state)
 

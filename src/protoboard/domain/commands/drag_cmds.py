@@ -40,7 +40,10 @@ from protoboard.domain.layout.placement import (
 )
 from protoboard.domain.layout.wire import Fragment, Wire, transform_wire_geometry
 from protoboard.domain.layout.wire_utils import (
+    CollapseRecord,
+    collapse_removed_wire_joints,
     remove_wire_capturing_orphans,
+    restore_collapse,
     restore_wire_geometry,
     restore_wire_with_orphans,
     snapshot_wire_geometry,
@@ -121,6 +124,10 @@ class MoveDragSetCommand(ConditionalCommand["ComponentState"]):
         repr=False,
     )
 
+    _collapses: list[CollapseRecord] = field(
+        default_factory=list, init=False, repr=False
+    )
+
     @property
     def description(self) -> str:  # type: ignore[override]
         n = len(self.members)
@@ -184,6 +191,11 @@ class MoveDragSetCommand(ConditionalCommand["ComponentState"]):
             saved_orphans.extend(orphans)
         self._saved_dropped_wires = saved_dropped
         self._saved_orphan_joints = saved_orphans
+        self._collapses = collapse_removed_wire_joints(
+            saved_dropped,
+            layout=state.layout,
+            board=state.board,
+        )
 
         # 6. Invalidate caches dependent on wire path geometry.
         state.layout.invalidate_interior_vertex_index()
@@ -204,6 +216,8 @@ class MoveDragSetCommand(ConditionalCommand["ComponentState"]):
     def _do_revert(self, state: ComponentState) -> None:
         # 1. Restore dropped wires (+ orphan joints) first, so the
         #    sibling re-translation below sees the full wire set.
+        for record in reversed(self._collapses):
+            restore_collapse(state.layout, record)
         for wire in self._saved_dropped_wires:
             restore_wire_with_orphans(
                 state.layout,

@@ -513,6 +513,7 @@ def render_wire_pins(
     theme: Theme = DEFAULT_THEME,
     layers: LayerState = _DEFAULT_LAYERS,
     routing_target_net_id: uuid.UUID | None = None,
+    joint_positions: frozenset[Point] = frozenset(),
 ) -> list[QGraphicsItem]:
     """Draw wire-pin glyphs on top of their pads.
 
@@ -559,6 +560,20 @@ def render_wire_pins(
         net_color.setAlphaF(alpha)
         inner_color = QColor(theme.pad_color)
         inner_color.setAlphaF(alpha)
+
+        if pos in joint_positions:
+            triangle = QPainterPath()
+            triangle.moveTo(pos.x, pos.y - outer_r)
+            triangle.lineTo(pos.x + outer_r * 0.8, pos.y + outer_r * 0.5)
+            triangle.lineTo(pos.x - outer_r * 0.8, pos.y + outer_r * 0.5)
+            triangle.closeSubpath()
+            marker = QGraphicsPathItem(triangle)
+            marker.setBrush(QBrush(net_color))
+            marker.setPen(QPen(Qt.PenStyle.NoPen))
+            marker.setZValue(z_base)
+            scene.addItem(marker)
+            added.append(marker)
+            continue
 
         # Outer ring in net colour.
         ring = QGraphicsEllipseItem(

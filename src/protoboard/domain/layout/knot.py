@@ -118,6 +118,10 @@ class PinKnot:
 class JointKnot:
     """T-joint where multiple wires of one net meet.
 
+    The UI exposes this hub as a wire-pin with ``type=joint``. ``auto``
+    controls reduction only: false preserves a two-wire solder point; it
+    never changes physical pin, routing, or electrical semantics.
+
     ``position`` is the world coordinate of the joint.  It *must* coincide
     with a board pad (enforced by DRC's ``_check_off_pad_joint``).  Joints
     with one or zero incident wires are orphan and removed by
@@ -127,6 +131,12 @@ class JointKnot:
     id: uuid.UUID
     position: Point
     wire_ids: frozenset[uuid.UUID] = field(default_factory=frozenset)
+
+    auto: bool = True
+
+    @property
+    def type(self) -> str:
+        return "joint"
 
     def __hash__(self) -> int:
         return hash(self.id)
@@ -157,8 +167,9 @@ class WirePinKnot:
 
     Invariants (enforced by command layer + DRC):
 
-    * ``wire_ids`` contains exactly one id — the owning wire's.
-      Removing that wire deletes the knot via the same orphan cleanup
+    * ``wire_ids`` contains the incident wires. A terminal can accept
+      additional wires without losing its deliberate pin role.
+      Removing the last wire deletes the knot via the same orphan cleanup
       path :meth:`Layout.remove_wire` already uses.
     * ``position`` lies on a board pad whose ``plated_through`` flag is
       set — the wire-pin is a through-hole terminal (rule 5).
@@ -174,6 +185,12 @@ class WirePinKnot:
     position: Point
     net_id: uuid.UUID | None
     wire_ids: frozenset[uuid.UUID] = field(default_factory=frozenset)
+
+    auto: bool = False
+
+    @property
+    def type(self) -> str:
+        return "terminal"
 
     def __hash__(self) -> int:
         return hash(self.id)

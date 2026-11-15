@@ -69,6 +69,12 @@ def test_routing_at_existing_wire_pad_splits_and_roundtrips(
     assert tool.commit_op()
     assert len(session.layout.wires) == 3
     _assert_hub(session, join, 3)
+    hub = next(
+        k
+        for k in session.layout.knots.values()
+        if isinstance(k, JointKnot) and k.position == join
+    )
+    assert hub.auto is True
     expected_ids = {wire.id for wire in session.layout.wires}
     assert set(session.cached_wire_net_map().values()) == set(session.schematic.nets)
     for _ in range(2):
@@ -224,15 +230,20 @@ def test_commit_creates_terminal_wire_pin_and_roundtrips(
         assert restored.net_id == terminal.net_id
 
 
-def test_commit_on_existing_wire_creates_wire_pin_at_hub(board_view, session) -> None:
+def test_commit_on_existing_wire_creates_auto_joint_at_hub(board_view, session) -> None:
     original = _through_wire(session, True, "bottom")
     tool = RouteTool(insulated=True)
     board_view.set_tool(tool)
     tool.on_press(pointer(2.5, 1.5))
     tool.on_press(pointer(2.5, 0.5))
     assert tool.commit_op()
-    terminals = [k for k in session.layout.knots.values() if isinstance(k, WirePinKnot)]
+    terminals = [
+        k
+        for k in session.layout.knots.values()
+        if isinstance(k, JointKnot) and k.position == Point(2.5, 0.5)
+    ]
     assert len(terminals) == 1
+    assert terminals[0].auto is True
     assert terminals[0].position == Point(2.5, 0.5)
     assert len(terminals[0].wire_ids) == 3
     for _ in range(2):
@@ -242,7 +253,7 @@ def test_commit_on_existing_wire_creates_wire_pin_at_hub(board_view, session) ->
             isinstance(k, WirePinKnot) for k in session.layout.knots.values()
         )
         assert session.edit_controller.redo()
-        assert isinstance(session.layout.knots[terminals[0].id], WirePinKnot)
+        assert isinstance(session.layout.knots[terminals[0].id], JointKnot)
 
 
 def test_commit_on_component_pin_does_not_create_wire_pin(board_view, session) -> None:

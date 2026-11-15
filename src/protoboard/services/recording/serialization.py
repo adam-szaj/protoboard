@@ -70,6 +70,7 @@ from protoboard.domain.commands.net_cmds import (
     SetNetGlobalCommand,
     UnassignPinCommand,
 )
+from protoboard.domain.commands.wire_pin_cmds import SetWirePinPropertiesCommand
 from protoboard.domain.components.appearance import parse_style
 from protoboard.domain.components.instance import ComponentInstance
 from protoboard.domain.layout.group import ComponentGroup
@@ -1279,3 +1280,13 @@ __all__ = [
     "deserialize_command",
     "serialize_command",
 ]
+
+
+_register(
+    SetWirePinPropertiesCommand,
+    "set_wire_pin_properties",
+    lambda cmd: {"knot_id": str(cmd.knot_id), "type": cmd.type, "auto": cmd.auto},
+    lambda data: SetWirePinPropertiesCommand(
+        uuid.UUID(data["knot_id"]), data["type"], data["auto"]
+    ),
+)

@@ -41,6 +41,7 @@ from protoboard.domain.layout.wire_utils import (
     ColocatedFuseRecord,
     SplitRecord,
     collapse_endpoint_joints,
+    collapse_removed_wire_joints,
     enrich_insulated_fragments_with_pad_nodes,
     enrich_insulated_wire_with_pad_nodes,
     merge_colocated_joints_capturing,
@@ -536,7 +537,7 @@ class AddWireWithNetsCommand(Command[ComponentState]):
                     schematic.nets[net_id] = net_after
         if self.terminal_wire_pin and self.wire.b is not None:
             knot = state.layout.knots[self.wire.b.id]
-            if isinstance(knot, JointKnot):
+            if isinstance(knot, JointKnot) and len(knot.wire_ids) == 1:
                 self._terminal_joint = knot
                 state.layout.knots[knot.id] = WirePinKnot(
                     id=knot.id,
@@ -571,11 +572,16 @@ class RemoveWireCommand(Command[ComponentState]):
         default_factory=list, init=False, repr=False
     )
 
+    _collapses: list[CollapseRecord] = field(
+        default_factory=list, init=False, repr=False
+    )
+
     @property
     def description(self) -> str:  # type: ignore[override]
         return "Remove wire"
 
     def apply(self, state: ComponentState) -> None:
+        self._collapses = []
         wire, orphans = remove_wire_capturing_orphans(
             state.layout,
             self.wire_id,
@@ -598,10 +604,17 @@ class RemoveWireCommand(Command[ComponentState]):
             return
         self._saved_wire = wire
         self._saved_orphan_joints = orphans
+        self._collapses = collapse_removed_wire_joints(
+            [wire],
+            layout=state.layout,
+            board=state.board,
+        )
 
     def revert(self, state: ComponentState) -> None:
         if self._saved_wire is None:
             return
+        for record in reversed(self._collapses):
+            restore_collapse(state.layout, record)
         restore_wire_with_orphans(
             state.layout,
             self._saved_wire,
@@ -729,12 +742,17 @@ class DropWiresCommand(Command[ComponentState]):
         repr=False,
     )
 
+    _collapses: list[CollapseRecord] = field(
+        default_factory=list, init=False, repr=False
+    )
+
     @property
     def description(self) -> str:  # type: ignore[override]
         n = len(self.wire_ids)
         return f"Drop {n} wire{'s' if n != 1 else ''}"
 
     def apply(self, state: ComponentState) -> None:
+        self._collapses = []
         saved: list[Wire] = []
         orphans: list[JointKnot | WirePinKnot] = []
         for wid in self.wire_ids:
@@ -745,8 +763,15 @@ class DropWiresCommand(Command[ComponentState]):
             orphans.extend(w_orphans)
         self._saved_wires = saved
         self._saved_orphan_joints = orphans
+        self._collapses = collapse_removed_wire_joints(
+            saved,
+            layout=state.layout,
+            board=state.board,
+        )
 
     def revert(self, state: ComponentState) -> None:
+        for record in reversed(self._collapses):
+            restore_collapse(state.layout, record)
         for wire in self._saved_wires:
             restore_wire_with_orphans(
                 state.layout,

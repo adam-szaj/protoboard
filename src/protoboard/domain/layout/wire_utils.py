@@ -19,6 +19,7 @@ from protoboard.domain.components.resolution import (
     iter_placed_components,
     resolve_instance_definition,
 )
+from protoboard.domain.layout.joint_reduction import defer_joint_reduction
 from protoboard.domain.layout.knot import JointKnot, Knot, PinKnot, WirePinKnot
 from protoboard.domain.layout.pad_strategy import PadStrategy, Verdict
 from protoboard.domain.layout.placement import (
@@ -514,7 +515,9 @@ def merge_colocated_joints(
     for _key, ids in by_bucket.items():
         if len(ids) < 2:
             continue
-        ids_sorted = sorted(ids, key=str)
+        ids_sorted = sorted(
+            ids, key=lambda kid: (getattr(layout.knots[kid], "auto", True), str(kid))
+        )
         winner = ids_sorted[0]
         losers = ids_sorted[1:]
         winner_knot = layout.knots[winner]
@@ -1445,7 +1448,16 @@ def restore_collapse(layout: Layout, rec: CollapseRecord) -> None:
             layout.remove_wire(merged.id)
     # Re-create the central joint consumed by the merge.
     if rec.joint_id not in layout.knots:
-        revived_joint = JointKnot(id=rec.joint_id, position=rec.joint_pos)
+        saved = next(
+            (
+                k
+                for snap in (rec.w1_snapshot, rec.w2_snapshot)
+                for k in (snap.a_knot, snap.b_knot)
+                if isinstance(k, JointKnot) and k.id == rec.joint_id
+            ),
+            JointKnot(id=rec.joint_id, position=rec.joint_pos),
+        )
+        revived_joint = saved.with_wire_ids(frozenset())
         layout.knots[rec.joint_id] = revived_joint
     # Re-create any outer JointKnots that ``remove_wire`` pruned as
     # orphans.  ``add_wire`` below will repopulate their ``wire_ids``.
@@ -1664,6 +1676,27 @@ def collapse_endpoint_joints(
         records.append(snapshot)
         # Re-pin the wire so the second-endpoint pass sees the merged wire.
         wire = merged
+    return records
+
+
+def collapse_removed_wire_joints(
+    removed_wires: list[Wire],
+    *,
+    layout: Layout,
+    board: Board,
+) -> list[CollapseRecord]:
+    """Reduce automatic hubs after a complete removal, retaining undo records."""
+    if defer_joint_reduction(removed_wires, layout, board):
+        return []
+    records: list[CollapseRecord] = []
+    for removed in removed_wires:
+        for ref in (removed.a, removed.b):
+            knot = layout.knots.get(ref.id) if ref is not None else None
+            if isinstance(knot, JointKnot) and knot.auto and len(knot.wire_ids) == 2:
+                remaining = layout.wires[next(iter(knot.wire_ids))]
+                records.extend(
+                    collapse_endpoint_joints(remaining, layout=layout, board=board)
+                )
     return records
 
 
@@ -2198,7 +2231,7 @@ def merge_colocated_joints_capturing(
     # Bucket degree-1 JointKnots by snap position.
     by_pos: dict[tuple[float, float], list[uuid.UUID]] = defaultdict(list)
     for knot in list(layout.knots.values()):
-        if not isinstance(knot, JointKnot):
+        if not isinstance(knot, JointKnot) or not knot.auto:
             continue
         if len(knot.wire_ids) != 1:
             continue

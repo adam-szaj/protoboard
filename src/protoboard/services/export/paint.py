@@ -24,7 +24,7 @@ from PySide6.QtWidgets import QGraphicsRectItem, QGraphicsScene
 from protoboard.controller.view_options.layers import LayerVisibility
 from protoboard.domain.connectivity.incremental import ConnectivityGraph
 from protoboard.domain.connectivity.wire_net_map import project_wire_net_map
-from protoboard.domain.layout.knot import WirePinKnot
+from protoboard.domain.layout.knot import JointKnot, WirePinKnot
 from protoboard.domain.layout.pin_pad_classification import (
     classify_pin_pads,
 )
@@ -149,10 +149,31 @@ def build_export_scene(snapshot: BoardSnapshot) -> tuple[QGraphicsScene, QRectF]
         for k in snapshot.layout.knots.values()
         if isinstance(k, WirePinKnot)
     ]
+    joint_positions = frozenset(
+        k.position
+        for k in snapshot.layout.knots.values()
+        if isinstance(k, JointKnot) and (len(k.wire_ids) >= 2 or not k.auto)
+    )
+    wire_pins.extend(
+        (
+            k.position,
+            next(
+                (
+                    wire_net_map.get(wid)
+                    for wid in k.wire_ids
+                    if wire_net_map.get(wid) is not None
+                ),
+                None,
+            ),
+        )
+        for k in snapshot.layout.knots.values()
+        if isinstance(k, JointKnot) and k.position in joint_positions
+    )
     if wire_pins:
         render_wire_pins(
             scene,
             wire_pins,
+            joint_positions=joint_positions,
             net_color_map=pad_color_map_opt,
             theme=theme,
             layers=layers,

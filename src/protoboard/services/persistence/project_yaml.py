@@ -295,6 +295,8 @@ def _knot_to_yaml_dict(knot: object) -> dict[str, Any]:
         return {
             "id": str(knot.id),
             "kind": "wire_pin",
+            "type": knot.type,
+            "auto": knot.auto,
             "position": {"x": knot.position.x, "y": knot.position.y},
             "net_id": str(knot.net_id) if knot.net_id is not None else None,
         }
@@ -302,6 +304,8 @@ def _knot_to_yaml_dict(knot: object) -> dict[str, Any]:
         return {
             "id": str(knot.id),
             "kind": "joint",
+            "type": knot.type,
+            "auto": knot.auto,
             "position": {"x": knot.position.x, "y": knot.position.y},
         }
     raise SerializationError(f"unknown Knot type: {type(knot).__name__}")
@@ -863,6 +867,7 @@ def _prune_duplicate_loaded_wires(
                             id=k.id,
                             position=k.position,
                             net_id=k.net_id,
+                            auto=k.auto,
                             wire_ids=new_ids,
                         )
                     elif isinstance(k, JointKnot):
@@ -872,6 +877,7 @@ def _prune_duplicate_loaded_wires(
                             layout.knots[ref.id] = JointKnot(
                                 id=k.id,
                                 position=k.position,
+                                auto=k.auto,
                                 wire_ids=new_ids,
                             )
                         else:
@@ -1332,7 +1338,7 @@ def _decode_knots_and_wires(
                 float(raw["position"]["x"]),
                 float(raw["position"]["y"]),
             )
-            knot = JointKnot(id=kid, position=pos)
+            knot = JointKnot(id=kid, position=pos, auto=bool(raw.get("auto", True)))
         elif kind == "wire_pin":
             pos = Point(
                 float(raw["position"]["x"]),
@@ -1340,7 +1346,9 @@ def _decode_knots_and_wires(
             )
             raw_net = raw.get("net_id")
             net_id = uuid.UUID(raw_net) if raw_net is not None else None
-            knot = WirePinKnot(id=kid, position=pos, net_id=net_id)
+            knot = WirePinKnot(
+                id=kid, position=pos, net_id=net_id, auto=bool(raw.get("auto", False))
+            )
         else:
             raise SerializationError(f"unknown knot kind: {kind!r}")
         layout.knots[kid] = knot

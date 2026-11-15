@@ -11,6 +11,7 @@ from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import (
     QApplication,
+    QCheckBox,
     QComboBox,
     QDoubleSpinBox,
     QFormLayout,
@@ -26,6 +27,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from protoboard.domain.commands.wire_pin_cmds import SetWirePinPropertiesCommand
 from protoboard.domain.components.appearance import Appearance, parse_style
 from protoboard.domain.components.definition import ComponentDefinition
 from protoboard.domain.components.instance import ComponentInstance
@@ -36,6 +38,7 @@ from protoboard.domain.components.package.component_package import (
 )
 from protoboard.domain.components.package.family import PackageFamily
 from protoboard.domain.components.package.reach import effective_bend_specs
+from protoboard.domain.layout.knot import JointKnot, WirePinKnot
 from protoboard.domain.layout.placement import ComponentPlacement, pin_world_position
 from protoboard.errors import UnboundInstanceError
 from protoboard.geometry import Vector
@@ -164,8 +167,29 @@ class PropertiesPanel(QWidget):
         form.addRow(self._body_variant_form_row_label, self._body_variant_combo)
         form.addRow("Body color:", self._style_color_edit)
         form.addRow("Corner radius:", self._style_radius_edit)
-        form.addRow(self._apply_btn)
+        self._component_grp = grp
         layout.addWidget(grp)
+        self._wire_pin_grp = QGroupBox("Wire-pin")
+        pin_form = QFormLayout(self._wire_pin_grp)
+        self._wire_pin_point = QComboBox()
+        self._wire_pin_type = QComboBox()
+        self._wire_pin_type.addItems(["joint", "terminal"])
+        self._wire_pin_auto = QCheckBox("Remove when redundant")
+        self._wire_pin_auto.setToolTip(
+            "For joints: merge compatible wires automatically when only two remain"
+        )
+        self._wire_pin_error = QLabel()
+        self._wire_pin_error.setWordWrap(True)
+        pin_form.addRow("Point:", self._wire_pin_point)
+        pin_form.addRow("Type:", self._wire_pin_type)
+        pin_form.addRow("Auto:", self._wire_pin_auto)
+        pin_form.addRow(self._wire_pin_error)
+        self._wire_pin_point.currentIndexChanged.connect(self._populate_wire_pin)
+        self._wire_pin_grp.hide()
+        self._selected_wires: set[uuid.UUID] = set()
+        self._layout_changed_slot = self._refresh_wire_pins
+        layout.addWidget(self._wire_pin_grp)
+        layout.addWidget(self._apply_btn)
 
         self._body_variant_form_row_label.setVisible(False)
         self._body_variant_combo.setVisible(False)
@@ -259,6 +283,8 @@ class PropertiesPanel(QWidget):
 
     def _editable_fields(self) -> list[QWidget]:
         # Bend widgets are read-only labels; lead offsets are edited on the board.
+        if self._wire_pin_grp.isVisible():
+            return [self._wire_pin_point, self._wire_pin_type, self._wire_pin_auto]
         fields: list[QWidget] = [
             self._refdes_edit,
             self._value_edit,
@@ -329,11 +355,13 @@ class PropertiesPanel(QWidget):
         if self._session is not None:
             try:
                 self._session.selection_changed.disconnect(self._selection_changed_slot)
+                self._session.layout_changed.disconnect(self._layout_changed_slot)
             except (TypeError, RuntimeError):
                 pass
         self._session = session
         try:
             session.selection_changed.connect(self._selection_changed_slot)
+            session.layout_changed.connect(self._layout_changed_slot)
         except (TypeError, RuntimeError):
             pass
 
@@ -352,9 +380,17 @@ class PropertiesPanel(QWidget):
             if isinstance(comp_ids, (set, frozenset, list, tuple))
             else []
         )
+        self._selected_wires = (
+            set(_wire_ids)
+            if isinstance(_wire_ids, (set, frozenset, list, tuple))
+            else set()
+        )
         if len(ids) != 1 or self._session is None:
             self.clear_component()
+            self._refresh_wire_pins()
             return
+        self._wire_pin_grp.hide()
+        self._component_grp.show()
         cid = ids[0]
         placed = self._session.placed_component(cid)
         if placed is None:
@@ -367,6 +403,49 @@ class PropertiesPanel(QWidget):
             package_families=self._session.package_families,
         )
 
+    def _refresh_wire_pins(self) -> None:
+        if (
+            self._session is None
+            or not self._selected_wires
+            or self._current_id is not None
+        ):
+            return
+        previous = self._wire_pin_point.currentData()
+        knots = {}
+        for wid in sorted(self._selected_wires):
+            wire = self._session.layout.wires.get(wid)
+            if wire is None:
+                continue
+            for ref in (wire.a, wire.b):
+                knot = (
+                    self._session.layout.knots.get(ref.id) if ref is not None else None
+                )
+                if isinstance(knot, (JointKnot, WirePinKnot)):
+                    knots[knot.id] = knot
+        self._wire_pin_point.blockSignals(True)
+        self._wire_pin_point.clear()
+        for knot in knots.values():
+            self._wire_pin_point.addItem(
+                f"({knot.position.x:g}, {knot.position.y:g}) "
+                f"· {len(knot.wire_ids)} wires",
+                knot.id,
+            )
+        index = self._wire_pin_point.findData(previous)
+        self._wire_pin_point.setCurrentIndex(max(0, index))
+        self._wire_pin_point.blockSignals(False)
+        self._wire_pin_grp.setVisible(bool(knots))
+        self._component_grp.setVisible(not knots)
+        self._populate_wire_pin()
+
+    def _populate_wire_pin(self) -> None:
+        if self._session is None:
+            return
+        knot = self._session.layout.knots.get(self._wire_pin_point.currentData())
+        if isinstance(knot, (JointKnot, WirePinKnot)):
+            self._wire_pin_type.setCurrentText(knot.type)
+            self._wire_pin_auto.setChecked(knot.auto)
+            self._wire_pin_error.clear()
+
     @traced()
     def show_component(
         self,
@@ -375,6 +454,8 @@ class PropertiesPanel(QWidget):
         defn: ComponentDefinition | None = None,
         package_families: dict[str, PackageFamily] | None = None,
     ) -> None:
+        self._component_grp.show()
+        self._wire_pin_grp.hide()
         self._current_id = inst.id
         self._populate_basic_fields(inst, placement)
         self._rebuild_pin_offsets(
@@ -412,6 +493,8 @@ class PropertiesPanel(QWidget):
     @traced()
     def clear_component(self) -> None:
         self._current_id = None
+        self._wire_pin_grp.hide()
+        self._component_grp.show()
         self._refdes_edit.clear()
         self._value_edit.clear()
         self._tolerance_edit.clear()
@@ -742,6 +825,18 @@ class PropertiesPanel(QWidget):
 
     @traced()
     def _on_apply(self) -> None:
+        if self._wire_pin_grp.isVisible() and self._session is not None:
+            command = SetWirePinPropertiesCommand(
+                self._wire_pin_point.currentData(),
+                self._wire_pin_type.currentText(),
+                self._wire_pin_auto.isChecked(),
+            )
+            if not self._session.edit_controller.execute_command(command):
+                self._wire_pin_error.setText(
+                    "Cannot change type: a terminal requires a plated-through pad "
+                    "free of other objects."
+                )
+            return
         if self._current_id is None:
             return
         rotation = self._rotation_combo.currentIndex() * 90

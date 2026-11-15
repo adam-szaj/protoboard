@@ -28,7 +28,7 @@ from protoboard.controller.view_options.layer_state import (
 from protoboard.controller.view_options.layers import LayerVisibility
 from protoboard.domain.layout.group_ownership import OwnershipResolver
 from protoboard.domain.layout.group_tree import GroupTree
-from protoboard.domain.layout.knot import WirePinKnot
+from protoboard.domain.layout.knot import JointKnot, WirePinKnot
 from protoboard.domain.layout.layout import ROOT_GROUP_ID
 from protoboard.geometry import Insets, Rect
 from protoboard.gui.renderers.axis_labels_renderer import render_axis_labels
@@ -367,6 +367,27 @@ class SceneComposer:
             for k in render_layout.knots.values()
             if isinstance(k, WirePinKnot)
         ]
+        joint_positions = frozenset(
+            k.position
+            for k in render_layout.knots.values()
+            if isinstance(k, JointKnot) and (len(k.wire_ids) >= 2 or not k.auto)
+        )
+        wire_nets = session.cached_wire_net_map()
+        wire_pins.extend(
+            (
+                k.position,
+                next(
+                    (
+                        wire_nets.get(wid)
+                        for wid in k.wire_ids
+                        if wire_nets.get(wid) is not None
+                    ),
+                    None,
+                ),
+            )
+            for k in render_layout.knots.values()
+            if isinstance(k, JointKnot) and k.position in joint_positions
+        )
         self._wire_pin_items = self._rebuild_item_list(
             scene,
             self._wire_pin_items,
@@ -374,6 +395,7 @@ class SceneComposer:
                 render_wire_pins(
                     scene,
                     wire_pins,
+                    joint_positions=joint_positions,
                     net_color_map=net_color_map,
                     theme=theme,
                     layers=layers,
