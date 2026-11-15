@@ -19,6 +19,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from protoboard.gui.panels.tree_state import preserve_tree_state
+
 if TYPE_CHECKING:
     from protoboard.domain.layout.group import ComponentGroup
     from protoboard.gui.session import EditorSession
@@ -63,6 +65,10 @@ class GroupsPanel(QWidget):
     # ------------------------------------------------------------------
 
     def refresh(self, session: EditorSession) -> None:
+        with preserve_tree_state(self._tree):
+            self._refresh_rows(session)
+
+    def _refresh_rows(self, session: EditorSession) -> None:
         """Rebuild tree from *session.layout.groups*."""
         from protoboard.domain.layout.layout import ROOT_GROUP_ID
 

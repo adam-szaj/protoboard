@@ -423,3 +423,17 @@ class TestNetInspectorPanel:
         panel.sync_selection(frozenset(), frozenset(), net.id)
         selected = panel._tree.selectedItems()
         assert len(selected) == 1
+
+
+def test_board_selection_keeps_current_row_in_selected_set(qtbot, session):
+    panel = _SimplePanel()
+    qtbot.addWidget(panel)
+    first, second = _make_instance(session, "R1"), _make_instance(session, "R2")
+    panel.refresh(session)
+    panel.show()
+    panel._tree.setCurrentItem(panel._find_item(str(first.id)))
+    panel.sync_selection(frozenset({second.id}), frozenset(), None)
+    assert panel._tree.currentItem().data(0, Qt.ItemDataRole.UserRole) == str(second.id)
+    panel.sync_selection(frozenset({first.id, second.id}), frozenset(), None)
+    assert panel._tree.currentItem().data(0, Qt.ItemDataRole.UserRole) == str(second.id)
+    assert len(panel._tree.selectedItems()) == 2

@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from protoboard.gui.footprint_choice import DefaultFootprintChoiceProvider
+from protoboard.gui.panels.tree_state import preserve_tree_state
 from protoboard.services.library.loader import ComponentLibrary
 
 if TYPE_CHECKING:
@@ -69,6 +70,15 @@ class LibraryPanel(QWidget):
     # ------------------------------------------------------------------
 
     def _populate(self, filter_text: str = "") -> None:
+        with preserve_tree_state(
+            self._tree,
+            key_for=lambda row: (
+                str(row.data(0, Qt.ItemDataRole.UserRole) or row.text(0)),
+            ),
+        ):
+            self._populate_rows(filter_text)
+
+    def _populate_rows(self, filter_text: str) -> None:
         self._tree.clear()
         q = filter_text.strip().lower()
 

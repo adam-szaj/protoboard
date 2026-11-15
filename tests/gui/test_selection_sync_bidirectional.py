@@ -286,3 +286,160 @@ def test_request_does_not_loop(main_window) -> None:
     # One request settles in a bounded number of broadcasts — the panels'
     # _syncing guards break the click → sync → click cycle.
     assert 1 <= count["n"] <= 3
+
+
+def _place_two_net_resistor(window):
+    session = window._session
+    instance = ComponentInstance.new("R", "R_MULTI", "1k").bind(
+        session.components["R"], session.package_families
+    )
+    session.instances[instance.id] = instance
+    session.layout.placements[instance.id] = ComponentPlacement(
+        instance.id, Point(3.5, 3.5), 0, "top"
+    )
+    nets = []
+    for pin in (1, 2):
+        net = Net(id=uuid.uuid4(), name=f"Net{pin}", pins={PinRef(instance.id, pin)})
+        session.schematic.nets[net.id] = net
+        nets.append(net)
+    session.invalidate_graph()
+    window._board_view.refresh()
+    return instance, nets
+
+
+@pytest.mark.parametrize("pin", [1, 2])
+@pytest.mark.parametrize("request_kind", ["net", "pin"])
+def test_requested_net_is_preserved_through_selection_echo(
+    main_window, pin, request_kind
+):
+    instance, nets = _place_two_net_resistor(main_window)
+    tool = _select_tool(main_window)
+    session = main_window._session
+    received = []
+    session.selection_changed.connect(lambda comps, wires, net: received.append(net))
+    expected = nets[pin - 1].id
+    if request_kind == "net":
+        session.request_select_net(expected)
+    else:
+        session.request_select_pin(instance.id, pin)
+    assert received == [expected]
+    assert tool._primary_net_id() == expected
+    assert tool.context_net_id == expected
+    assert session.highlight_stack.active().net_id == expected
+    # A later repaint/selection notification must not infer another component net.
+    tool.refresh_highlight()
+    tool._notify_selection()
+    assert received == [expected, expected]
+
+
+def test_empty_net_selection_keeps_requested_net_context(main_window):
+    net = Net(id=uuid.uuid4(), name="Empty", pins=set())
+    main_window._session.schematic.nets[net.id] = net
+    tool = _select_tool(main_window)
+    received = []
+    main_window._session.selection_changed.connect(
+        lambda comps, wires, net: received.append(net)
+    )
+    main_window._session.request_select_net(net.id)
+    assert received == [net.id]
+    assert tool._primary_net_id() == net.id
+
+
+def test_component_selection_does_not_choose_arbitrary_net(main_window):
+    instance, nets = _place_two_net_resistor(main_window)
+    tool = _select_tool(main_window)
+    main_window._session.request_select_net(nets[1].id)
+    tool.select_primary(instance.id)
+    assert tool._primary_net_id() is None
+    assert tool.context_net_id is None
+    tool.clear_selection()
+    assert tool._primary_net_id() is None
+
+
+@pytest.mark.parametrize("panel_name", ["nets", "inspector"])
+@pytest.mark.parametrize("net_index", [0, 1])
+def test_real_net_row_click_and_delayed_refresh_keep_same_row(
+    main_window, qtbot, panel_name, net_index
+):
+    from PySide6.QtWidgets import QTabWidget
+
+    _, nets = _place_two_net_resistor(main_window)
+    main_window._refresh_panels()
+    panel = (
+        main_window._nets_editor_panel
+        if panel_name == "nets"
+        else main_window._net_inspector_panel
+    )
+    for tabs in main_window.findChildren(QTabWidget):
+        if tabs.indexOf(panel) >= 0:
+            tabs.setCurrentWidget(panel)
+    main_window.resize(1400, 1000)
+    main_window.show()
+    qtbot.waitExposed(main_window)
+    tree = panel._net_tree if panel_name == "nets" else panel._tree
+    expected = str(nets[net_index].id)
+    item = next(
+        tree.topLevelItem(i)
+        for i in range(tree.topLevelItemCount())
+        if tree.topLevelItem(i).data(0, Qt.ItemDataRole.UserRole) == expected
+    )
+    tree.scrollToItem(item)
+    qtbot.mouseClick(
+        tree.viewport(),
+        Qt.MouseButton.LeftButton,
+        pos=tree.visualItemRect(item).center(),
+    )
+    assert tree.currentItem().data(0, Qt.ItemDataRole.UserRole) == expected
+    assert [row.data(0, Qt.ItemDataRole.UserRole) for row in tree.selectedItems()] == [
+        expected
+    ]
+    main_window._panels_timer.arm()
+    qtbot.waitUntil(lambda: not main_window._panels_timer.is_active(), timeout=2000)
+    assert tree.currentItem().data(0, Qt.ItemDataRole.UserRole) == expected
+    assert [row.data(0, Qt.ItemDataRole.UserRole) for row in tree.selectedItems()] == [
+        expected
+    ]
+
+
+@pytest.mark.parametrize("panel_attr", ["_components_panel", "_netlist_panel"])
+def test_component_panel_requests_follow_replaced_session(main_window, panel_attr):
+    old_session = main_window._session
+    new_session = EditorSession(board=_make_perfboard(), library=old_session.library)
+    main_window._board_view.set_session(new_session)
+    main_window._session = new_session
+    instance = _place(main_window, 2.5, 2.5)
+    tool = _select_tool(main_window)
+    old_requests = []
+    old_session.selection_requested.connect(lambda *args: old_requests.append(args))
+    getattr(main_window, panel_attr).instance_selected.emit(instance.id)
+    assert tool.selected_component_ids == {instance.id}
+    assert old_requests == []
+
+
+@pytest.mark.parametrize(
+    "panel_attr",
+    [
+        "_components_panel",
+        "_netlist_panel",
+        "_nets_editor_panel",
+        "_net_inspector_panel",
+        "_props_panel",
+    ],
+)
+def test_old_session_cannot_resynchronize_panel(main_window, monkeypatch, panel_attr):
+    old_session = main_window._session
+    new_session = EditorSession(board=_make_perfboard(), library=old_session.library)
+    panel = getattr(main_window, panel_attr)
+    received = []
+    if panel_attr == "_props_panel":
+        panel.set_session(new_session)
+        monkeypatch.setattr(panel, "clear_component", lambda: received.append("clear"))
+    else:
+        panel.refresh(new_session)
+        monkeypatch.setattr(
+            panel, "sync_selection", lambda *args: received.append(args)
+        )
+    old_session.notify_selection(frozenset(), frozenset(), None)
+    assert received == []
+    new_session.notify_selection(frozenset(), frozenset(), None)
+    assert len(received) == 1

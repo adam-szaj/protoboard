@@ -276,7 +276,7 @@ class SelectTool(ControllerTool):
         self._deferred_click_sel: Selectable | None = None
         # The net context of the current selection — the single net whose pads
         # get the bright highlight.  Set only by a click that lands on a
-        # *pin-pad* (→ that pin's net) or a *wire* (→ that wire's net); a body
+        # *pin-pad* (→ that pin's net), a *wire*, or an explicit panel net; a body
         # click / rubber-band / group / empty press clears it.  Persists across
         # refresh / rotate / drag until the selection changes.  ``None`` ⇒ no
         # net context ⇒ no bright pad discs.
@@ -634,12 +634,13 @@ class SelectTool(ControllerTool):
             return
         shown: list[Selectable] = list(self._selection.selected())
         anchor = primary if primary is not None else self._primary_selectable()
-        net_id: uuid.UUID | None = None
+        net_id = self._context_net_id
         if anchor is not None:
             shown.extend(self._relation_correlated_selectables(anchor))
             # Publish the anchor's net so BoardView can light up that net's pads
             # (the pad layer has no other "this net is selected" signal).
-            net_id = self._anchor_net_id(anchor)
+            if net_id is None:
+                net_id = self._anchor_net_id(anchor)
         self._highlight.show(shown, net_id=net_id)
 
     def _anchor_net_id(self, anchor: Selectable) -> uuid.UUID | None:
@@ -649,7 +650,7 @@ class SelectTool(ControllerTool):
         so a SET click that passes ``primary=`` lights up the right net.
         """
         nets = anchor.net_ids(SessionConnQuery(self._session))
-        return next(iter(nets), None)
+        return next(iter(nets)) if len(nets) == 1 else None
 
     def _compute_context_net(self, sel: Selectable | None) -> uuid.UUID | None:
         """The net context a click on *sel* establishes (drives bright pads).
@@ -700,8 +701,11 @@ class SelectTool(ControllerTool):
         comp_ids: set[uuid.UUID],
         wire_ids: set[uuid.UUID],
         group_ids: set[uuid.UUID],
+        *,
+        net_id: uuid.UUID | None = None,
     ) -> None:
-        """Rebuild the service selection from raw id sets (adapter-wrapped)."""
+        """Rebuild the service selection, preserving an explicitly requested net."""
+        self._context_net_id = net_id
         targets: list[Selectable] = []
         for cid in comp_ids:
             pl = self._session.layout.placements.get(cid)
@@ -793,10 +797,12 @@ class SelectTool(ControllerTool):
         component_ids: set[uuid.UUID],
         wire_ids: set[uuid.UUID],
         group_ids: set[uuid.UUID],
+        *,
+        net_id: uuid.UUID | None = None,
     ) -> None:
         """Replace the complete selection and notify all GUI consumers."""
         self._clear_selection_to_empty()
-        self._set_selection_from_ids(component_ids, wire_ids, group_ids)
+        self._set_selection_from_ids(component_ids, wire_ids, group_ids, net_id=net_id)
         self._notify_selection()
 
     def deselect_components(self) -> None:
@@ -828,12 +834,13 @@ class SelectTool(ControllerTool):
         self._session.notify_selection(comp_ids, wire_ids, net_id)
 
     def _primary_net_id(self) -> uuid.UUID | None:
-        """The logical net of the primary wire/component, for the panel signal."""
+        """Keep explicit net context; infer only an unambiguous object's net."""
+        if self._context_net_id is not None:
+            return self._context_net_id
         primary = self._primary_selectable()
         if primary is None:
             return None
-        nets = primary.net_ids(SessionConnQuery(self._session))
-        return next(iter(nets), None)
+        return self._anchor_net_id(primary)
 
     def _delete_selection(self, *, force: bool = False) -> bool:
         """Delete the selected wires and/or components.  Returns True if it ran.

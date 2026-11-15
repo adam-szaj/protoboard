@@ -182,6 +182,7 @@ class PropertiesPanel(QWidget):
         # Set via set_session(); the panel fetches inst/placement/defn itself now
         # that it subscribes to selection directly (no MainWindow fan-out).
         self._session: EditorSession | None = None
+        self._selection_changed_slot = self._on_session_selection
         self._body_variant_addresses: list[str | None] = []
 
         # Pin offsets group — dynamically populated, hidden when empty.
@@ -252,12 +253,12 @@ class PropertiesPanel(QWidget):
             return
         if self._session is not None:
             try:
-                self._session.selection_changed.disconnect(self._on_session_selection)
+                self._session.selection_changed.disconnect(self._selection_changed_slot)
             except (TypeError, RuntimeError):
                 pass
         self._session = session
         try:
-            session.selection_changed.connect(self._on_session_selection)
+            session.selection_changed.connect(self._selection_changed_slot)
         except (TypeError, RuntimeError):
             pass
 

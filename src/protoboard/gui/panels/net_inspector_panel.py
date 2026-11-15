@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from protoboard.gui.panels.tree_panel_mixin import TreePanelMixin
+from protoboard.gui.panels.tree_state import preserve_tree_state
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -109,7 +110,7 @@ class NetInspectorPanel(TreePanelMixin, QWidget):
     ) -> None:
         """Highlight the row matching net_id. Called by MainWindow on board selection."""  # noqa: E501
         del comp_ids, wire_ids  # unused: this panel keys off net_id only
-        if not self.isVisible():
+        if not self.isVisible() or self._syncing:
             return
         self._syncing = True
         try:
@@ -117,7 +118,7 @@ class NetInspectorPanel(TreePanelMixin, QWidget):
             if net_id is not None:
                 item = self._find_item(str(net_id))
                 if item is not None:
-                    item.setSelected(True)
+                    self._tree.setCurrentItem(item)
                     self._tree.scrollToItem(item)
         finally:
             self._syncing = False
@@ -149,9 +150,9 @@ class NetInspectorPanel(TreePanelMixin, QWidget):
     # ------------------------------------------------------------------
 
     def _rebuild(self) -> None:
-        self._tree.clear()
         session = self._session
         if session is None or not session.schematic.nets:
+            self._tree.clear()
             return
         # Inspector populates synchronously on the main thread; skip the
         # whole walk when the user can't see the result.  Refresh is
@@ -161,6 +162,13 @@ class NetInspectorPanel(TreePanelMixin, QWidget):
             self._refresh_pending = True
             return
         self._refresh_pending = False
+        with preserve_tree_state(self._tree):
+            self._rebuild_rows()
+
+    def _rebuild_rows(self) -> None:
+        session = self._session
+        assert session is not None
+        self._tree.clear()
 
         from protoboard.services.routing.cost_analyzer import analyze_wires
         from protoboard.services.routing.net_status import routed_net_ids
@@ -268,7 +276,12 @@ class NetInspectorPanel(TreePanelMixin, QWidget):
         # Panel -> board through the session hub (not a direct board_view call):
         # selecting the whole net lights its pads/wires AND, looping back through
         # selection_changed, re-selects this row and the Nets-panel net row.
-        self._session.request_select_net(net_id)
+        # The synchronous board echo must not collapse a user's Ctrl selection.
+        self._syncing = True
+        try:
+            self._session.request_select_net(net_id)
+        finally:
+            self._syncing = False
 
 
 # ---------------------------------------------------------------------------

@@ -344,9 +344,9 @@ class MainWindow(QMainWindow):
         self._library_panel.component_selected.connect(self._tool_place)
         # Panel -> board goes through the session hub (not a direct board_view
         # call): the session re-broadcasts and every panel re-syncs.
-        self._netlist_panel.instance_selected.connect(session.request_select_component)
+        self._netlist_panel.instance_selected.connect(self._on_panel_component_selected)
         self._components_panel.instance_selected.connect(
-            session.request_select_component
+            self._on_panel_component_selected
         )
         self._components_panel.place_requested.connect(self._tool_place_instance)
         self._components_panel.auto_place_selected_requested.connect(
@@ -749,6 +749,10 @@ class MainWindow(QMainWindow):
         active = self._board_view.active_tool
         if isinstance(active, SelectTool):
             self._mode_label.setText(f"Select | {active.selection_summary()}")
+
+    def _on_panel_component_selected(self, comp_id: uuid.UUID) -> None:
+        """Relay through the live session, including after opening another project."""
+        self._session.request_select_component(comp_id)
 
     def _on_panel_net_selected(self, net_id: object) -> None:
         """Relay a Nets-panel net-row click to the session hub (narrow to UUID)."""

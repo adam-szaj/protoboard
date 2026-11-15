@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from protoboard.gui.panels.tree_panel_mixin import TreePanelMixin
+from protoboard.gui.panels.tree_state import preserve_tree_state
 
 if TYPE_CHECKING:
     from protoboard.gui.session import EditorSession
@@ -62,6 +63,10 @@ class NetlistPanel(TreePanelMixin, QWidget):
         self._tree.itemClicked.connect(self._on_item_clicked)
 
     def _rebuild(self) -> None:
+        with preserve_tree_state(self._tree):
+            self._rebuild_rows()
+
+    def _rebuild_rows(self) -> None:
         self._tree.clear()
         if self._session is None:
             return
@@ -84,7 +89,11 @@ class NetlistPanel(TreePanelMixin, QWidget):
         comp_id_str = item.data(0, Qt.ItemDataRole.UserRole)
         if isinstance(comp_id_str, str):
             try:
-                self.instance_selected.emit(uuid.UUID(comp_id_str))
+                self._syncing = True
+                try:
+                    self.instance_selected.emit(uuid.UUID(comp_id_str))
+                finally:
+                    self._syncing = False
             except ValueError:
                 pass
 

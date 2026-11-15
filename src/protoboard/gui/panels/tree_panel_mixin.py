@@ -11,9 +11,10 @@ Provides:
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QItemSelectionModel, Qt
 from PySide6.QtWidgets import QTreeWidget, QTreeWidgetItem
 
 from protoboard.instrumentation.debug_trace import traced
@@ -36,6 +37,7 @@ class TreePanelMixin:
     _tree: QTreeWidget
     _session: EditorSession | None = None
     _syncing: bool = False
+    _selection_changed_slot: Callable[[object, object, object], None] | None = None
 
     # Column that stores UUID data (default 0).  Override in subclass if needed.
     _id_col: int = 0
@@ -50,16 +52,19 @@ class TreePanelMixin:
         so we move the subscription across — the old session would otherwise keep
         a dead panel on its signal.
         """
+        if self._selection_changed_slot is None:
+            # @traced creates a fresh partial on each attribute access.
+            self._selection_changed_slot = self._on_session_selection
         if self._session is not session:
             if self._session is not None:
                 try:
                     self._session.selection_changed.disconnect(
-                        self._on_session_selection
+                        self._selection_changed_slot
                     )
                 except (TypeError, RuntimeError):
                     pass
             try:
-                session.selection_changed.connect(self._on_session_selection)
+                session.selection_changed.connect(self._selection_changed_slot)
             except (TypeError, RuntimeError):
                 pass
         self._session = session
@@ -93,7 +98,7 @@ class TreePanelMixin:
         Default implementation matches rows by *comp_ids* (frozenset[UUID]).
         Override for panels that use wire_ids or net_id instead.
         """
-        if not self.isVisible():  # type: ignore[attr-defined]
+        if self._syncing or not self.isVisible():  # type: ignore[attr-defined]
             return
         self._syncing = True
         try:
@@ -107,7 +112,13 @@ class TreePanelMixin:
                     item.setSelected(True)
                     if first_match is None:
                         first_match = item
-            if first_match is not None:
+            current = self._tree.currentItem()
+            if current is not None and current.isSelected():
+                self._tree.scrollToItem(current)
+            elif first_match is not None:
+                self._tree.setCurrentItem(
+                    first_match, 0, QItemSelectionModel.SelectionFlag.NoUpdate
+                )
                 self._tree.scrollToItem(first_match)
         finally:
             self._syncing = False

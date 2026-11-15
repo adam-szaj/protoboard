@@ -656,7 +656,7 @@ class BoardView(QGraphicsView):
             target_w |= set(src.wire_ids_on_net(nid))
         # Replace in one operation: the FSM SET op toggles an already-selected
         # first item, so applying onto a non-empty selection can silently drop it.
-        tool.replace_selection(target_c, target_w, set())
+        tool.replace_selection(target_c, target_w, set(), net_id=nid)
 
     @traced()
     def snap(

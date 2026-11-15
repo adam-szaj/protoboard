@@ -20,6 +20,33 @@
 └──────────────────────────────────────────────────────────┘
 ```
 
+## Sidebar selection
+
+Panel requests preserve the explicitly chosen logical net through the board's
+selection broadcast. A multi-net component by itself does not imply one
+arbitrary net. Refreshing a sidebar tree preserves surviving selected/current
+rows by object identity (including the ancestor path for duplicate occurrences),
+expanded branches and scroll position. Synchronous board echoes do not replace
+a panel's own clicked occurrence or collapse its local multiple selection.
+Opening another project moves panel subscriptions to the new session; clicks
+are relayed through the current session, and old-session broadcasts are ignored.
+
+## Panel consolidation proposal
+
+This is a proposal; the current panel layout is unchanged.
+
+| Current panels | Proposed consolidation | Functions to retain |
+|---|---|---|
+| Nets + Inspector | One Nets panel with optional metric columns and selected-net details | Net/pin editing, colour/global flags, wire count, length, Wire/MST, Hull, Cost, multiple-net selection and explicit autoroute scope |
+| Components + Netlist | One Components panel with flat, symbol and net grouping modes | Search, values/status, manual and batch placement, all existing grouping modes |
+| Properties / DRC | Separate Properties and DRC tabs in the same dock | Component editing and independent board-wide issue navigation |
+| Performance routing costs | Put design metrics in net/wire details; keep Performance for application diagnostics | Route cost breakdown plus render/DRC/router timing diagnostics |
+
+The first two mergers reduce the left sidebar from six tabs to four. Library
+remains the catalogue of available definitions; Components contains project
+instances. Groups should retain its hierarchy and export/disband operations;
+Layers remains a separate visibility control. These functions are not redundant.
+
 ## Menu
 
 The post-2026-06-03 redesign collapses the top bar to six items —

@@ -359,3 +359,48 @@ class TestAssignFromBoardClick:
         )
         panel._show_assign_dialog(inst.id, 1)
         assert session.schematic.nets == {}  # declined → no net created
+
+
+def test_refresh_does_not_restore_cleared_net(qtbot, session):
+    panel = _panel(qtbot)
+    panel.show()
+    net = _add_net(session, "VCC")
+    panel.refresh(session)
+    panel.sync_selection(frozenset(), frozenset(), net.id)
+    panel.sync_selection(frozenset(), frozenset(), None)
+    panel.refresh(session)
+    assert panel._net_tree.selectedItems() == []
+
+
+def test_pin_selection_survives_echo_and_refresh(qtbot, session):
+    panel = _panel(qtbot)
+    panel.show()
+    inst = _add_instance(session)
+    panel.refresh(session)
+    pin = panel._pin_tree.topLevelItem(0).child(0)
+    raw = pin.data(0, _ROLE)
+    panel._pin_tree.setCurrentItem(pin)
+    panel.sync_selection(frozenset({inst.id}), frozenset(), None)
+    assert raw in [i.data(0, _ROLE) for i in panel._pin_tree.selectedItems()]
+    panel.refresh(session)
+    assert panel._pin_tree.currentItem().data(0, _ROLE) == raw
+    assert raw in [i.data(0, _ROLE) for i in panel._pin_tree.selectedItems()]
+
+
+def test_pin_sync_preserves_all_matching_rows_and_current_pin(qtbot, session):
+    panel = _panel(qtbot)
+    panel.show()
+    inst = _add_instance(session)
+    panel.refresh(session)
+    panel.sync_selection(frozenset({inst.id}), frozenset(), None)
+    parent = panel._pin_tree.topLevelItem(0)
+    expected = {parent.child(i).data(0, _ROLE) for i in range(parent.childCount())}
+    assert {item.data(0, _ROLE) for item in panel._pin_tree.selectedItems()} == expected
+    last = parent.child(parent.childCount() - 1)
+    from PySide6.QtCore import QItemSelectionModel
+
+    panel._pin_tree.setCurrentItem(last, 0, QItemSelectionModel.SelectionFlag.NoUpdate)
+    last_id = last.data(0, _ROLE)
+    panel.refresh(session)
+    assert {item.data(0, _ROLE) for item in panel._pin_tree.selectedItems()} == expected
+    assert panel._pin_tree.currentItem().data(0, _ROLE) == last_id

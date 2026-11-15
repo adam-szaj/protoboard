@@ -6,7 +6,7 @@ from __future__ import annotations
 import uuid
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QItemSelectionModel, Qt, Signal
 from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (
     QColorDialog,
@@ -38,6 +38,7 @@ from protoboard.domain.commands.net_cmds import (
     UnassignPinCommand,
 )
 from protoboard.domain.schematic.net import PinRef
+from protoboard.gui.panels.tree_state import preserve_tree_state
 from protoboard.instrumentation.debug_trace import traced
 from protoboard.services.rendering.net_color import build_net_color_map
 
@@ -146,6 +147,7 @@ class NetsEditorPanel(QWidget):
         self._btn_unassign.clicked.connect(self._on_unassign_pin)
 
         self._session: EditorSession | None = None
+        self._selection_changed_slot = self._on_session_selection
         self._syncing: bool = False
 
     # ------------------------------------------------------------------
@@ -194,7 +196,13 @@ class NetsEditorPanel(QWidget):
                         child.setSelected(True)
                         if first is None:
                             first = child
-            if first is not None:
+            current = self._pin_tree.currentItem()
+            if current is not None and current.isSelected():
+                self._pin_tree.scrollToItem(current)
+            elif first is not None:
+                self._pin_tree.setCurrentItem(
+                    first, 0, QItemSelectionModel.SelectionFlag.NoUpdate
+                )
                 self._pin_tree.scrollToItem(first)
         finally:
             self._syncing = False
@@ -240,13 +248,13 @@ class NetsEditorPanel(QWidget):
             if self._session is not None:
                 try:
                     self._session.selection_changed.disconnect(
-                        self._on_session_selection
+                        self._selection_changed_slot
                     )
                 except (TypeError, RuntimeError):
                     pass
             try:
                 session.autoroute_active_changed.connect(self._on_autoroute_active)
-                session.selection_changed.connect(self._on_session_selection)
+                session.selection_changed.connect(self._selection_changed_slot)
             except (TypeError, RuntimeError):
                 pass
         self._session = session
@@ -280,12 +288,9 @@ class NetsEditorPanel(QWidget):
 
     @traced()
     def _rebuild(self) -> None:
-        selected_net_id = self._current_net_id()
-        self._rebuild_nets()
-        self._rebuild_pins()
-        # Try to restore net selection.
-        if selected_net_id is not None:
-            self._select_net_row(selected_net_id)
+        with preserve_tree_state(self._net_tree), preserve_tree_state(self._pin_tree):
+            self._rebuild_nets()
+            self._rebuild_pins()
 
     @traced()
     def _rebuild_nets(self) -> None:

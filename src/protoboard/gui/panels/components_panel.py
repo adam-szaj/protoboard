@@ -39,6 +39,7 @@ from PySide6.QtWidgets import (
 )
 
 from protoboard.gui.panels.tree_panel_mixin import TreePanelMixin
+from protoboard.gui.panels.tree_state import preserve_tree_state
 
 if TYPE_CHECKING:
     pass
@@ -138,6 +139,11 @@ class ComponentsPanel(TreePanelMixin, QWidget):
     # ------------------------------------------------------------------
 
     def _rebuild(self) -> None:
+        with preserve_tree_state(self._tree):
+            self._rebuild_rows()
+        self._update_selection_buttons()
+
+    def _rebuild_rows(self) -> None:
         self._tree.setSortingEnabled(False)
         self._tree.clear()
         session = self._session
@@ -179,9 +185,6 @@ class ComponentsPanel(TreePanelMixin, QWidget):
             self._tree.addTopLevelItem(item)
 
         self._tree.setSortingEnabled(True)
-        self._tree.sortByColumn(_COL_REFDES, Qt.SortOrder.AscendingOrder)
-        self._place_btn.setEnabled(False)
-        self._auto_selected_btn.setEnabled(False)
 
     def _on_filter(self) -> None:
         self._rebuild()
@@ -189,6 +192,21 @@ class ComponentsPanel(TreePanelMixin, QWidget):
     def _on_selection_changed(self) -> None:
         if self._syncing:
             return
+        self._update_selection_buttons()
+        items = self._tree.selectedItems()
+        if not items:
+            return
+
+        # Highlight the first selected on the board.
+        comp_id = self._item_uuid(items[0])
+        if comp_id is not None:
+            self._syncing = True
+            try:
+                self.instance_selected.emit(comp_id)
+            finally:
+                self._syncing = False
+
+    def _update_selection_buttons(self) -> None:
         items = self._tree.selectedItems()
         if not items:
             self._place_btn.setEnabled(False)
@@ -205,11 +223,6 @@ class ComponentsPanel(TreePanelMixin, QWidget):
             len(unplaced_items) == 1 and self._item_uuid(unplaced_items[0]) is not None
         )
         self._auto_selected_btn.setEnabled(len(unplaced_items) > 0)
-
-        # Highlight the first selected on the board.
-        comp_id = self._item_uuid(items[0])
-        if comp_id is not None:
-            self.instance_selected.emit(comp_id)
 
     def _on_double_click(self, item: QTreeWidgetItem, _column: int) -> None:
         is_placed: bool = item.data(_COL_STATUS, Qt.ItemDataRole.UserRole) or False
