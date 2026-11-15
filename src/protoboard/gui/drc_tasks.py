@@ -82,6 +82,13 @@ class DRCTasks(QObject):
             self._active = None
         self._workers.discard(worker)
 
+    def cancel_active(self) -> None:
+        """Retire the current project's run; queued results must be ignored."""
+        worker = self._active
+        self._active = None
+        if worker is not None:
+            worker.cancel()
+
     def shutdown(self) -> None:
         """Cancel all workers and wait up to two seconds for each thread."""
         self._shutting_down = True

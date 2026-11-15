@@ -16,7 +16,16 @@ if TYPE_CHECKING:
     from protoboard.domain.components.definition import ComponentDefinition
     from protoboard.domain.layout.group import ComponentGroup
 
-from PySide6.QtCore import QFileSystemWatcher, QSize, Qt, Signal
+from PySide6.QtCore import (
+    SIGNAL,
+    SLOT,
+    QFileSystemWatcher,
+    QObject,
+    QSize,
+    Qt,
+    Signal,
+    SignalInstance,
+)
 from PySide6.QtGui import (
     QAction,
     QActionGroup,
@@ -152,6 +161,9 @@ class MainWindow(QMainWindow):
     ) -> None:
         super().__init__()
         self._session = session
+        self._session_connections: list[
+            tuple[SignalInstance, Callable[..., object]]
+        ] = []
         self._app_settings = app_settings if app_settings is not None else AppSettings()
         self.setIconSize(
             QSize(
@@ -357,11 +369,7 @@ class MainWindow(QMainWindow):
         self._components_panel.auto_place_all_requested.connect(
             self._auto_place_instances
         )
-        self._bind_layout_changed(session, connect=True)
-        session.autoroute_active_changed.connect(self._apply_autoroute_ui_lock)
-        session.gui_highlight_stack.changed.connect(self._update_highlight_action)
-        session.dirty_changed.connect(self._update_title)
-        session.drc_changed.connect(self._drc_issues_slot)
+        self._bind_session_signals(session, connect=True)
         self._props_panel.component_changed.connect(self._on_component_changed)
         self._props_panel.pin_offsets_changed.connect(self._on_pin_offsets_changed)
         self._props_panel.package_variant_changed.connect(
@@ -389,10 +397,6 @@ class MainWindow(QMainWindow):
         # the panels subscribe to the session themselves.  Properties is not a
         # tree panel, so it is bound explicitly here (and on every session swap).
         self._props_panel.set_session(session)
-        self._session.selection_changed.connect(self._on_selection_changed)
-        self._session.highlight_mode_changed.connect(
-            self._hl_mode_widget.on_highlight_mode_changed
-        )
         # Persist selection axes globally whenever the user changes them.
         self._sel_filter_widget.filter_changed.connect(self._on_filter_changed)
         self._hl_mode_widget.relation_changed.connect(self._on_relation_changed)
@@ -611,8 +615,16 @@ class MainWindow(QMainWindow):
         except Exception as exc:
             QMessageBox.critical(self, "Open error", str(exc))
             return
-        # Stop the recorder on the outgoing session before swapping it in.
+        # Stop all old-project notifications before exposing the new session.
         self._session.stop_recording()
+        self._drc_timer.stop()
+        self._panels_timer.stop()
+        self._drc_tasks.cancel_active()
+        if self._session.autoroute_active and hasattr(self, "_autoroute_worker"):
+            self._autoroute_worker.cancel()
+        if self._kicad_watcher.files():
+            self._kicad_watcher.removePaths(self._kicad_watcher.files())
+        self._watched_net_path = None
         session = EditorSession(board=board, library=self._session.library)
         session.layout = layout
         session.schematic = schematic
@@ -623,30 +635,15 @@ class MainWindow(QMainWindow):
         session.project_path = path
         recent_projects.add(path)
         session.start_recording()
-        # Reconnect signals from the old session.
-        self._bind_layout_changed(self._session, connect=False)
-        self._session.dirty_changed.disconnect(self._update_title)
-        self._session.drc_changed.disconnect(self._drc_issues_slot)
-        try:
-            self._drc_panel.drc_issue_clicked.disconnect(self._on_drc_issue_clicked)
-        except (TypeError, RuntimeError):
-            pass  # not connected yet — first-time path
+        self._bind_session_signals(self._session, connect=False)
         self._session = session
-        self._bind_layout_changed(session, connect=True)
-        session.autoroute_active_changed.connect(self._apply_autoroute_ui_lock)
-        session.dirty_changed.connect(self._update_title)
-        session.drc_changed.connect(self._drc_issues_slot)
-        self._drc_panel.drc_issue_clicked.connect(self._on_drc_issue_clicked)
+        self._bind_session_signals(session, connect=True)
         # Reset select tool state (group stack etc.) for the new session.
         self._select_tool = SelectTool()
         self._board_view.tools.permanent_tools = [self._select_tool]
         self._apply_selection_settings_to_tool(self._select_tool)
         self._sel_filter_widget.set_tool(self._select_tool)
         self._hl_mode_widget.set_tool(self._select_tool)
-        session.selection_changed.connect(self._on_selection_changed)
-        session.highlight_mode_changed.connect(
-            self._hl_mode_widget.on_highlight_mode_changed
-        )
         session.layer_overrides = layer_overrides
         self._layer_overrides = layer_overrides
         self._board_view.layer_overrides = layer_overrides
@@ -657,6 +654,8 @@ class MainWindow(QMainWindow):
         self._props_panel.set_session(session)
         self._drc_panel.update_issues(session.drc_issues)
         self._tool_select()
+        self._apply_autoroute_ui_lock(session.autoroute_active)
+        self._update_highlight_action()
         self._refresh_panels()
         self._update_stats()
         self._update_undo_redo()
@@ -737,21 +736,32 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------------
 
-    def _bind_layout_changed(self, session: EditorSession, *, connect: bool) -> None:
-        """Connect or disconnect the common layout-derived session handlers."""
-        bind = (
-            session.layout_changed.connect
-            if connect
-            else session.layout_changed.disconnect
-        )
-        for handler in (
-            session.invalidate_graph,
-            self._panels_timer.arm,
-            self._drc_timer.arm,
-            self._update_undo_redo,
-            session.mark_dirty,
-        ):
-            bind(handler)
+    def _bind_session_signals(self, session: EditorSession, *, connect: bool) -> None:
+        """Own the exact signal/slot pairs so session replacement detaches all."""
+        if connect:
+            self._session_connections = [
+                (session.layout_changed, session.invalidate_graph),
+                (session.layout_changed, self._panels_timer.arm),
+                (session.layout_changed, self._drc_timer.arm),
+                (session.layout_changed, self._update_undo_redo),
+                (session.layout_changed, session.mark_dirty),
+                (session.autoroute_active_changed, self._apply_autoroute_ui_lock),
+                (session.gui_highlight_stack.changed, self._update_highlight_action),
+                (session.dirty_changed, self._update_title),
+                (session.drc_changed, self._drc_issues_slot),
+                (session.selection_changed, self._on_selection_changed),
+                (
+                    session.highlight_mode_changed,
+                    self._hl_mode_widget.on_highlight_mode_changed,
+                ),
+            ]
+        for signal, slot in self._session_connections:
+            if connect:
+                signal.connect(slot)
+            else:
+                signal.disconnect(slot)
+        if not connect:
+            self._session_connections = []
 
     # ------------------------------------------------------------------
 
@@ -2223,6 +2233,7 @@ class MainWindow(QMainWindow):
         dlg.setAutoReset(False)
         dlg.setValue(0)
 
+        route_session = self._session
         worker = AutorouteWorker(
             board=self._session.board,
             layout=self._session.layout,
@@ -2237,6 +2248,15 @@ class MainWindow(QMainWindow):
         )
         # Keep a reference so the worker isn't garbage-collected before finishing.
         self._autoroute_worker = worker
+        worker.setParent(self)
+        # The inherited no-argument signal fires only after QThread has exited.
+        QObject.connect(
+            worker,
+            SIGNAL("finished()"),
+            worker,
+            SLOT("deleteLater()"),
+            Qt.ConnectionType.QueuedConnection,
+        )
 
         def _on_progress(pass_num: int, net_name: str, pct: int) -> None:
             if dlg.wasCanceled():
@@ -2277,7 +2297,7 @@ class MainWindow(QMainWindow):
         # CommandStack guard rejects our own apply with
         # ``CommandRejectedError``.
         def _release_gate(*_args: object) -> None:
-            self._session.set_autoroute_active(False)
+            route_session.set_autoroute_active(False)
 
         worker.finished.connect(_release_gate)
         worker.error.connect(_release_gate)
@@ -2288,14 +2308,23 @@ class MainWindow(QMainWindow):
 
         _route_t0 = _time.monotonic()
         worker.finished.connect(
-            lambda _: self._session.perf.record_route(
+            lambda _: route_session.perf.record_route(
                 (_time.monotonic() - _route_t0) * 1000
             )
         )
-        worker.finished.connect(self._on_autoroute_done)
+
+        def _on_finished(result: object) -> None:
+            if self._session is route_session:
+                self._on_autoroute_done(result)
+
+        worker.finished.connect(_on_finished)
         worker.finished.connect(dlg.close)
         worker.error.connect(
-            lambda msg: QMessageBox.critical(self, "Autoroute error", msg)
+            lambda msg: (
+                QMessageBox.critical(self, "Autoroute error", msg)
+                if self._session is route_session
+                else None
+            )
         )
         worker.error.connect(dlg.close)
         dlg.canceled.connect(worker.cancel)
@@ -2675,6 +2704,8 @@ class MainWindow(QMainWindow):
     def _on_kicad_net_changed(self, path: str) -> None:
         """Called by QFileSystemWatcher when the watched .net file is modified."""
         net_path = Path(path)
+        if net_path != self._watched_net_path:
+            return
         # Re-add path: some editors replace the file (delete + create) which
         # removes it from the watcher.
         if not self._kicad_watcher.files():

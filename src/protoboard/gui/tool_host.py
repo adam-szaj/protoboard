@@ -54,6 +54,7 @@ if TYPE_CHECKING:
     )
     from protoboard.controller.tools.base import ControllerTool
     from protoboard.gui.board_view_tool import AbstractBoardView
+    from protoboard.gui.session import EditorSession
 
 
 class ToolHost:
@@ -100,7 +101,19 @@ class ToolHost:
         # KeyMap-layer swap on active-tool change (Controller facade, Task 7):
         # ``EditController.set_active_tool`` fires ``notify_active_tool_
         # changed``, which the GUI session turns into this signal.
-        view.session.active_tool_changed.connect(self._on_active_tool_changed)
+        self._bound_session = view.session
+        self._active_tool_changed_slot = self._on_active_tool_changed
+        self._bound_session.active_tool_changed.connect(self._active_tool_changed_slot)
+
+    def set_session(self, session: EditorSession) -> None:
+        """Move tool-map notifications to the session now displayed by the view."""
+        self._bound_session.active_tool_changed.disconnect(
+            self._active_tool_changed_slot
+        )
+        self._bound_session = session
+        session.active_tool_changed.connect(self._active_tool_changed_slot)
+        self._hover_throttle.stop()
+        self._on_active_tool_changed()
 
     # -- tool lifecycle ----------------------------------------------------------
 

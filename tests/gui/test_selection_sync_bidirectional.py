@@ -436,3 +436,134 @@ def test_old_session_cannot_resynchronize_panel(main_window, monkeypatch, panel_
     assert received == []
     new_session.notify_selection(frozenset(), frozenset(), None)
     assert len(received) == 1
+
+
+def test_wire_click_selection_after_opening_another_project(
+    main_window, qtbot, tmp_path, monkeypatch
+):
+    from PySide6.QtCore import SIGNAL, QPointF
+
+    import protoboard.services.persistence.project_yaml as project_yaml
+    from protoboard.domain.layout.layout import Layout
+    from protoboard.domain.layout.wire import Wire
+    from protoboard.domain.schematic.schematic import Schematic
+    from protoboard.services.persistence.project_yaml import save_project
+
+    monkeypatch.setattr(
+        project_yaml, "_library_for_migration", project_yaml._library_for_migration
+    )
+    monkeypatch.setattr(EditorSession, "start_recording", lambda self: None)
+    monkeypatch.setattr(
+        "protoboard.gui.main_window.recent_projects.add", lambda path: None
+    )
+    monkeypatch.setattr(main_window, "_check_unsaved_changes", lambda *args: True)
+    main_window.resize(1400, 950)
+    main_window.show()
+    qtbot.waitExposed(main_window)
+    for project_index in range(2):
+        path = tmp_path / f"project-{project_index}"
+        layout = Layout()
+        wire = Wire(
+            id=uuid.uuid4(),
+            path=[Point(x + 0.5, 4.5) for x in range(9)],
+            insulated=True,
+            side="top",
+        )
+        layout.ensure_wire_knots(wire)
+        layout.add_wire(wire)
+        save_project(path, _make_perfboard(), layout, Schematic(nets={}))
+        previous = main_window._session
+        watched = tmp_path / f"old-{project_index}.net"
+        watched.write_text("old netlist")
+        main_window._watch_net_file(watched)
+        main_window._open_recent_path(path)
+        assert main_window._watched_net_path is None
+        assert main_window._kicad_watcher.files() == []
+        main_window._on_kicad_net_changed(str(watched))
+        signal_names = {
+            "layout_changed",
+            "drc_changed",
+            "dirty_changed",
+            "selection_changed",
+            "selection_requested",
+            "highlight_mode_changed",
+            "routing_net_changed",
+            "autoroute_active_changed",
+            "active_tool_changed",
+        }
+        for index in range(previous.metaObject().methodCount()):
+            method = previous.metaObject().method(index)
+            if bytes(method.name()).decode() in signal_names:
+                signature = bytes(method.methodSignature()).decode()
+                assert previous.receivers(SIGNAL(signature)) == 0, signature
+        assert previous.gui_highlight_stack.receivers(SIGNAL("changed()")) == 0
+        label = main_window._hl_mode_widget._btn.text()
+        previous.highlight_mode_changed.emit("stale")
+        previous.autoroute_active_changed.emit(True)
+        assert main_window._hl_mode_widget._btn.text() == label
+        assert main_window._actions[KB.ACTION_DELETE].isEnabled()
+        qtbot.wait(50)
+        view = main_window._board_view
+        tool = view.active_tool
+        assert tool._hit_tester()._hit_wire(4.5, 4.5) == wire.id
+        position = view.mapFromScene(QPointF(4.5, 4.5))
+        qtbot.mouseMove(view.viewport(), position)
+        qtbot.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, pos=position)
+        assert tool._selected_by_kind("wire") == {wire.id}
+        assert wire.id in view.highlight._wire_select_overlays
+        main_window._session.mark_clean()
+
+
+def test_autoroute_from_closed_project_cannot_modify_new_session(
+    main_window, qtbot, tmp_path, monkeypatch
+):
+    from PySide6.QtCore import QThread, Signal
+
+    import protoboard.gui.workers.autoroute_worker as worker_module
+    import protoboard.services.persistence.project_yaml as project_yaml
+    from protoboard.domain.layout.layout import Layout
+    from protoboard.domain.schematic.schematic import Schematic
+
+    class Worker(QThread):
+        finished = Signal(object)
+        error = Signal(str)
+        progress = Signal(int, str, int)
+        optimize_progress = Signal(int, int)
+        simplify_progress = Signal(int, int, int)
+
+        def __init__(self, **kwargs):
+            super().__init__()
+            self.cancelled = False
+
+        def start(self):
+            pass
+
+        def cancel(self):
+            self.cancelled = True
+
+    monkeypatch.setattr(worker_module, "AutorouteWorker", Worker)
+    monkeypatch.setattr(
+        project_yaml, "_library_for_migration", project_yaml._library_for_migration
+    )
+    monkeypatch.setattr(EditorSession, "start_recording", lambda self: None)
+    monkeypatch.setattr(
+        "protoboard.gui.main_window.recent_projects.add", lambda path: None
+    )
+    monkeypatch.setattr(main_window, "_check_unsaved_changes", lambda *args: True)
+    applied = []
+    monkeypatch.setattr(main_window, "_on_autoroute_done", applied.append)
+    previous = main_window._session
+    main_window._autoroute_with_net_ids(None, dialog_mode="skip")
+    worker = main_window._autoroute_worker
+    assert previous.autoroute_active
+    path = tmp_path / "replacement"
+    project_yaml.save_project(path, _make_perfboard(), Layout(), Schematic(nets={}))
+    main_window._open_recent_path(path)
+    assert worker.cancelled
+    current = main_window._session
+    current.set_autoroute_active(True)
+    worker.finished.emit(object())
+    assert applied == []
+    assert not previous.autoroute_active
+    assert current.autoroute_active
+    current.set_autoroute_active(False)

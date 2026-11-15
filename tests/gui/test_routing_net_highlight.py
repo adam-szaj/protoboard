@@ -79,3 +79,51 @@ class TestRoutingNetTriggersRefresh:
 
         session.set_routing_net(None)
         assert board_view.composer._comp_fingerprints == {}
+
+
+def test_routing_net_signals_follow_session_swap(board_view, session):
+    replacement = EditorSession(board=session.board, library=session.library)
+    board_view.set_session(replacement)
+    marker = uuid.uuid4()
+    board_view.composer._wire_fingerprints[marker] = ("stale",)
+    session.set_routing_net(uuid.uuid4())
+    assert marker in board_view.composer._wire_fingerprints
+    replacement.set_routing_net(uuid.uuid4())
+    assert board_view.composer._wire_fingerprints == {}
+
+
+def test_old_session_cannot_drive_highlight_or_refresh(
+    board_view, session, monkeypatch
+):
+    replacement = EditorSession(board=session.board, library=session.library)
+    board_view.set_session(replacement)
+    highlights = []
+    refreshes = []
+    monkeypatch.setattr(
+        board_view.highlight, "apply_impl", lambda: highlights.append(True)
+    )
+    monkeypatch.setattr(
+        board_view.composer, "schedule_refresh", lambda: refreshes.append(True)
+    )
+    session.gui_highlight_stack.changed.emit()
+    session.layout_changed.emit()
+    assert highlights == []
+    assert refreshes == []
+    replacement.gui_highlight_stack.changed.emit()
+    replacement.layout_changed.emit()
+    assert highlights == [True]
+    assert refreshes == [True]
+
+
+def test_tool_keymap_notifications_follow_session_swap(board_view, session):
+    from protoboard.gui.tools.gui_tools import SelectTool
+
+    replacement = EditorSession(board=session.board, library=session.library)
+    board_view.set_session(replacement)
+    board_view.set_tool(SelectTool())
+    keymap = board_view.tools.keymap
+    assert keymap is not board_view.tools.base_keymap
+    session.active_tool_changed.emit()
+    assert board_view.tools.keymap is keymap
+    board_view.set_tool(None)
+    assert board_view.tools.keymap is board_view.tools.base_keymap

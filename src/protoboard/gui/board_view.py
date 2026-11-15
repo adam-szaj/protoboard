@@ -185,7 +185,8 @@ class BoardView(QGraphicsView):
         # selection bbox) — extracted service; owns all highlight state.
         self.highlight = HighlightRenderer(self)
         # Subscribe to highlight stack changes.
-        session.gui_highlight_stack.changed.connect(self.highlight.apply)
+        self._highlight_changed_slot = self.highlight.apply
+        session.gui_highlight_stack.changed.connect(self._highlight_changed_slot)
         # Subscribe to routing-net changes (RouteTool while-drawing union with
         # stack).  One slot with a matching (net_id) arity: it applies opacity
         # immediately for the live feedback while drawing, AND schedules a full
@@ -194,7 +195,8 @@ class BoardView(QGraphicsView):
         # or remove it.  (``_apply_highlight_opacity`` itself must not be
         # connected here: it takes no argument, and its @traced wrapper hides
         # the arity from Qt, so Qt would pass the net id and blow up the call.)
-        session.routing_net_changed.connect(self._on_routing_net_changed)
+        self._routing_net_changed_slot = self._on_routing_net_changed
+        session.routing_net_changed.connect(self._routing_net_changed_slot)
         # Panel -> board selection: a panel asks the session to select something
         # (component / net / pin); the session re-broadcasts it here and we drive
         # SelectTool.  This is the single subscription point — no panel-awareness
@@ -230,8 +232,10 @@ class BoardView(QGraphicsView):
         # scroll: 4–8 ticks in <100 ms) collapses to a single
         # visibility refresh after the burst settles.
         self._label_vis_timer = TimerWrap(80, self._apply_label_visibility)
-        session.layout_changed.connect(self._schedule_refresh)
-        session.layout_changed.connect(session.invalidate_graph)
+        self._schedule_refresh_slot = self._schedule_refresh
+        session.layout_changed.connect(self._schedule_refresh_slot)
+        self._invalidate_graph_slot = lambda: session.invalidate_graph()
+        session.layout_changed.connect(self._invalidate_graph_slot)
 
     # ------------------------------------------------------------------
     # Public
@@ -469,20 +473,28 @@ class BoardView(QGraphicsView):
     def set_session(self, session: EditorSession) -> None:
         """Replace the current session (used when opening a recent project)."""
         self.tools.detach_active_tool()
-        # Drop the old session's selection-request hook before swapping, so a
-        # lingering old session can't drive this view alongside the new one.
-        # Must be the parked slot object from __init__ — a fresh
-        # ``self._on_selection_requested`` access is a different partial and
-        # disconnect() would silently miss.
-        try:
-            self._session.selection_requested.disconnect(self._selection_requested_slot)
-        except (TypeError, RuntimeError):
-            pass
+        # Parked slots are required: @traced creates a new partial on access.
+        previous = self._session
+        for signal, slot in (
+            (previous.selection_requested, self._selection_requested_slot),
+            (previous.gui_highlight_stack.changed, self._highlight_changed_slot),
+            (previous.routing_net_changed, self._routing_net_changed_slot),
+            (previous.layout_changed, self._schedule_refresh_slot),
+            (previous.layout_changed, self._invalidate_graph_slot),
+        ):
+            try:
+                signal.disconnect(slot)
+            except (TypeError, RuntimeError):
+                pass
         self._session = session
+        self.tools.set_session(session)
         self.highlight.set_highlighted_net_silent(None)
         self.mark_board_layer_dirty()
-        session.layout_changed.connect(self._schedule_refresh)
-        session.layout_changed.connect(session.invalidate_graph)
+        session.gui_highlight_stack.changed.connect(self._highlight_changed_slot)
+        session.routing_net_changed.connect(self._routing_net_changed_slot)
+        session.layout_changed.connect(self._schedule_refresh_slot)
+        self._invalidate_graph_slot = lambda: session.invalidate_graph()
+        session.layout_changed.connect(self._invalidate_graph_slot)
         session.selection_requested.connect(self._selection_requested_slot)
         self.refresh()
 

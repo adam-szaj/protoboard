@@ -222,3 +222,26 @@ def test_main_window_applies_results_and_presents_status(
     assert session.drc_issues == [issue]
     worker.finish_thread()
     qtbot.waitUntil(lambda: not window._drc_tasks._workers)
+
+
+def test_retiring_project_discards_pending_results_without_shutting_down(
+    qtbot, session, fake_workers
+):
+    tasks = DRCTasks()
+    results = QSignalSpy(tasks.finished)
+    errors = QSignalSpy(tasks.error)
+    tasks.run(session)
+    previous = fake_workers[0]
+    tasks.cancel_active()
+    assert previous.cancelled
+    assert previous.waits == []
+    previous.finished.emit([])
+    previous.error.emit("closed project")
+    assert results.count() == errors.count() == 0
+    tasks.run(session)
+    current = fake_workers[1]
+    current.finished.emit([])
+    assert results.count() == 1
+    previous.finish_thread()
+    current.finish_thread()
+    qtbot.waitUntil(lambda: not tasks._workers)
