@@ -1,18 +1,20 @@
 # SPDX-License-Identifier: MIT
 """Builtin generators for the connector kinds: pin-header and JST.
 
-Both share the SIL / DIP prism geometry at the 0.1" connector row spacing;
-only the housing colour differs (declared per generator).
+Pin headers use a pin-cloud margin; JST housings have explicit dimensions
+and an asymmetric offset perpendicular to their single pin row.
 """
 
 from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from typing import Any
+from dataclasses import replace
+from typing import Any, cast
 
 from protoboard.domain.components.footprints import DIL, SIL
 from protoboard.domain.components.package.generators.base import (
+    RASTER_MM,
     GeneratorContext,
     PackageGenerator,
     prism_from_footprint,
@@ -20,7 +22,8 @@ from protoboard.domain.components.package.generators.base import (
 )
 from protoboard.domain.components.package.loader import PackageDefError
 from protoboard.domain.components.package.schema import parse_schema
-from protoboard.domain.components.package.shapes import Package
+from protoboard.domain.components.package.shapes import Package, Prism
+from protoboard.geometry import Size3D, Vector
 
 # Connector row spacing in holes (0.1" pitch — pins on adjacent raster holes).
 CONNECTOR_ROWS = 1.0
@@ -90,4 +93,10 @@ class JstGenerator(PackageGenerator):
     color = "#dddddd"
 
     def generate(self, ctx: GeneratorContext) -> GeneratorContext:
-        return ctx.with_package(_connector_body(ctx.pin_count, rows=1))
+        pkg = replace(
+            cast(Prism, _connector_body(ctx.pin_count, rows=1)),
+            size_mm=Size3D(RASTER_MM * (ctx.pin_count + 1), 5.8, 7.2),
+            margin_mm=None,
+            body_offset_mm=Vector(0.7, 0.0),
+        )
+        return ctx.with_package(pkg)

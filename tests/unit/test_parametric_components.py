@@ -170,7 +170,7 @@ class TestBuiltinLibrary:
         # Legacy fixed-count catalogue names synthesize through get().
         assert len(lib.get("PinHeader_1x04").meta_pins) == 4
         assert len(lib.get("PinHeader_2x03").meta_pins) == 6
-        assert len(lib.get("JST_PH_2pin").meta_pins) == 2
+        assert len(lib.get("JST_XH_2pin").meta_pins) == 2
         assert len(lib.get("JST_XH_5pin").meta_pins) == 5
         with pytest.raises(KeyError):
             lib.get("PinHeader_3x04")  # rows > 2 never realises

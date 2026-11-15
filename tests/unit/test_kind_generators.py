@@ -156,9 +156,21 @@ class TestBuiltinDispatch:
         # The declared params schema rides on the body for the picker.
         assert dual.schema is not None and "rows" in dual.schema.fields
 
-    def test_jst_single_row_color(self) -> None:
-        pkg = build_kind_package("jst", GeneratorContext(pin_count=3)).package
-        assert isinstance(pkg, Prism) and pkg.color == "#dddddd"
+    @pytest.mark.parametrize("pin_count", [2, 3, 5, 10])
+    def test_jst_body_dimensions_and_offset(self, pin_count) -> None:
+        from protoboard.geometry import Point, Size3D, Vector
+
+        pkg = build_kind_package("jst", GeneratorContext(pin_count=pin_count)).package
+        assert isinstance(pkg, Prism)
+        assert pkg.color == "#dddddd"
+        assert pkg.local_size_mm() == Size3D(2.5 * (pin_count + 1), 5.8, 7.2)
+        assert pkg.body_offset_mm == Vector(0.7, 0)
+        assert pkg.pin_positions() == [Point(0, n) for n in range(pin_count)]
+        bounds = pkg.bbox()
+        assert bounds.lx == pytest.approx(5.8 / 2.5)
+        assert bounds.ly == pytest.approx(pin_count + 1)
+        assert bounds.center.x == pytest.approx(0.7 / 2.5)
+        assert bounds.center.y == pytest.approx((pin_count - 1) / 2)
 
     def test_unknown_kind_raises(self) -> None:
         with pytest.raises(PackageDefError):

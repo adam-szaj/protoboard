@@ -689,7 +689,7 @@ class TestConnectorPlacement:
     def test_connectors_have_one_generated_default_package(self) -> None:
         # An inline package is normalized into one default PackageOption.  A
         # single option places directly, without forcing a picker choice.
-        for name in ("PinHeader_1x04", "PinHeader_2x05", "JST_PH_3pin"):
+        for name in ("PinHeader_1x04", "PinHeader_2x05", "JST_XH_3pin"):
             defn, _inst, _cat = self._setup(name)
             assert len(defn.package_options) == 1, name
             assert defn.package_options[0].ref == f"{name}-package/std"
