@@ -2212,6 +2212,9 @@ class TestDRCBodyOverlapResolvedVariant:
         # Two rows BELOW the pin row (outside the 4.5 mm body depth): clean.
         below = [i for i in place(Point(4, 7)) if i.code == "BODY_OVERLAP"]
         assert below == []
-        # ALONG the row just past the last pin (inside the 10 mm face): flags.
-        along = [i for i in place(Point(7, 4)) if i.code == "BODY_OVERLAP"]
+        # At x=7 the exact faces only touch, despite shared raster cells.
+        touching = [i for i in place(Point(7, 4)) if i.code == "BODY_OVERLAP"]
+        assert touching == []
+        # Move half a hole into the face: actual body overlap must flag.
+        along = [i for i in place(Point(6.5, 4)) if i.code == "BODY_OVERLAP"]
         assert len(along) == 1

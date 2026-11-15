@@ -34,7 +34,7 @@ from typing import ClassVar, TypeVar
 
 import structlog
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QBrush, QColor, QPen, QTransform
+from PySide6.QtGui import QBrush, QColor, QPainterPath, QPen, QTransform
 from PySide6.QtWidgets import (
     QGraphicsEllipseItem,
     QGraphicsItem,
@@ -546,6 +546,26 @@ class PackageRenderer(BodyShape):
             body.append(labels[0])  # full-alpha copy — body band, under modifiers
             return body, labels[1:]  # 50% copy — label band, over modifiers
         return body, []
+
+    def collision_path(self, positions: list[Point]) -> QPainterPath:
+        """The same body geometry as draw(), without labels or outline strokes.
+
+        Only temporary, unparented graphics primitives are created. No scene,
+        fonts or QApplication are needed, including in background DRC workers.
+        Renderer plugins participate through their existing render_body override.
+        """
+        from protoboard.services.rendering.body_geometry import filled_body_path
+
+        if not positions:
+            return QPainterPath()
+        previous = self._paint
+        self._paint = PaintState(
+            QColor("black"), QColor("black"), 1.0, 0.0, DEFAULT_THEME
+        )
+        try:
+            return filled_body_path(self.render_body(positions))
+        finally:
+            self._paint = previous
 
     @traced()
     def render_body(self, positions: list[Point]) -> list[QGraphicsItem]:

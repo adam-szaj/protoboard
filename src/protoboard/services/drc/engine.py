@@ -16,15 +16,10 @@ from protoboard.domain.axis_labels_settings import (
     format_index,
 )
 from protoboard.domain.board.board import Board
-from protoboard.domain.board.layer import LayerId
 from protoboard.domain.components.definition import ComponentDefinition
 from protoboard.domain.components.instance import ComponentInstance
 from protoboard.domain.components.package.kind import is_generic_package
-from protoboard.domain.components.package.mask import (
-    PadCell,
-    build_pad_mask,
-    masks_collide,
-)
+from protoboard.domain.components.package.mask import masks_collide
 from protoboard.domain.components.package.pin_mapping import (
     meta_pin_for_package_pin,
 )
@@ -39,7 +34,6 @@ from protoboard.domain.layout.knot import JointKnot, WirePinKnot
 from protoboard.domain.layout.layout import ROOT_GROUP_ID, Layout
 from protoboard.domain.layout.placement import (
     iter_footprint_pin_positions,
-    placement_transform,
     resolve_pin_world_position,
 )
 from protoboard.domain.layout.wire_utils import (
@@ -54,7 +48,6 @@ from protoboard.geometry import Point, segments_cross_strict
 
 if TYPE_CHECKING:
     from protoboard.domain.board.pad_state import PadIndex
-    from protoboard.domain.components.package.shapes import Package
     from protoboard.domain.layout.placement import ComponentPlacement
     from protoboard.domain.layout.wire import Fragment, Wire
 
@@ -355,90 +348,40 @@ def _check_overlap(
     return issues
 
 
-def _placed_pad_mask(
-    package: Package,
-    defn: ComponentDefinition,
-    placement: ComponentPlacement,
-) -> dict[Point, PadCell]:
-    """World-space side-aware pad mask for a placed packaged component.
-
-    *package* comes from ``instance.resolved_package()`` and follows the placed
-    variant rather than the definition's default option. ``build_pad_mask``
-    works in the package's local frame (pin 1 at the origin, no rotation);
-    we transform each hole into
-    world coordinates with the same ``placement_transform`` as
-    ``pin_world_position`` — the bottom-side flip reflection about the package
-    axis, rotation, translation. ``mount_side`` is the placement side so the
-    mask lights the correct PIN_/BODY_ side bits; ``body_blocks`` follows the
-    definition flag so a flush/metal body lights the pin-side bits too.
-    """
-    side: LayerId = "bottom" if placement.side == "bottom" else "top"
-    local = build_pad_mask(
-        package,
-        mount_side=side,
-        body_blocks=getattr(defn, "body_blocks_routing", False),
-    )
-    to_world = placement_transform(package, placement)
-    out: dict[Point, PadCell] = {}
-    for hole, bits in local.items():
-        world = to_world.apply(hole)
-        out[world] = out.get(world, PadCell(0)) | bits
-    return out
-
-
 def _check_body_overlap(
     layout: Layout,
     components: dict[str, ComponentDefinition],
     instances: dict[uuid.UUID, ComponentInstance],
     axis_labels: AxisLabelSettings | None = None,
 ) -> list[DRCIssue]:
-    """Detect two component bodies physically colliding (package-mask AND).
+    """Use conservative raster candidates, then the rendered vector fills.
 
-    Each packaged component contributes a side-aware pad mask; two masks
-    collide where their bitwise AND is non-zero on any shared hole (see
-    ``mask.masks_collide``). This catches body-on-body overlap and a part
-    mounted under a blocking body — cases the pin-on-pad ``OVERLAP`` check
-    does not cover.
-
-    Pin-on-pad conflicts that ``_check_overlap`` already owns *with* the
-    bendable/shared-pin exemption are suppressed here: a contested hole whose
-    only shared bits are pin bits, and whose pins are all bendable or shared,
-    is intentional and is not re-reported. Bodies (BODY_/blocking) always flag.
+    Same-side pin sharing belongs to OVERLAP. Opposite-side pins can still
+    collide in a through-hole; intentional sharing keeps its existing exemption.
     """
     # The mask geometry comes from instance.resolved_package():
     # the definition's default body may be a different footprint option than
     # the variant actually placed (an SMD chip must not collide via the
     # phantom axial body of its part's default option).
-    placed: list[tuple[uuid.UUID, ComponentPlacement, ComponentDefinition, Package]] = (
-        []
-    )
+    placed: list[tuple[uuid.UUID, ComponentPlacement, ComponentDefinition]] = []
     for component in iter_placed_components(layout.placements, instances, components):
         cid = component.placement.component_id
         pkg = component.instance.resolved_package()
         if is_generic_package(pkg):
             continue
-        placed.append((cid, component.placement, component.definition, pkg))
+        placed.append((cid, component.placement, component.definition))
     if len(placed) < 2:
         return []
 
-    masks: dict[uuid.UUID, dict[Point, PadCell]] = {
-        cid: _placed_pad_mask(pkg, defn, pl) for cid, pl, defn, pkg in placed
-    }
-    _PIN_BITS = PadCell.PIN | PadCell.PIN_TOP | PadCell.PIN_BOTTOM
-    _BODY_BITS = PadCell.BODY_TOP | PadCell.BODY_BOTTOM
+    from protoboard.services.drc.body_geometry import placed_body_geometry
 
-    def _pin_at(cid: uuid.UUID, hole: Point) -> int | None:
-        inst = instances[cid]
-        pl = layout.placements[cid]
-        footprint = inst.resolved_footprint()
-        for pin_num, wp in iter_footprint_pin_positions(footprint, pl):
-            if wp.x == hole.x and wp.y == hole.y:
-                return pin_num
-        return None
+    geometry = {
+        cid: placed_body_geometry(defn, instances[cid], pl) for cid, pl, defn in placed
+    }
 
     def _pin_exempt(cid: uuid.UUID, hole: Point) -> bool:
         """Whether the pin (if any) of *cid* at *hole* is intentionally shared."""
-        pin_num = _pin_at(cid, hole)
+        pin_num = geometry[cid].pins.get(hole)
         if pin_num is None:
             return False
         pl = layout.placements[cid]
@@ -448,38 +391,33 @@ def _check_body_overlap(
         return is_pin_bendable(pkg, pin_num)
 
     issues: list[DRCIssue] = []
-    ids = [cid for cid, _, _, _ in placed]
+    ids = [cid for cid, _, _ in placed]
     for i in range(len(ids)):
         for j in range(i + 1, len(ids)):
             a, b = ids[i], ids[j]
-            contested = masks_collide(masks[a], masks[b])
-            real: dict[Point, PadCell] = {}
-            for hole, shared in contested.items():
-                # Suppress holes whose only contest is intentional pin sharing.
-                if not (shared & ~_PIN_BITS):
-                    if _pin_exempt(a, hole) and _pin_exempt(b, hole):
-                        continue
-                real[hole] = shared
-            if not real:
+            ga, gb = geometry[a], geometry[b]
+            if not masks_collide(ga.mask, gb.mask):
                 continue
-            locs = sorted(real.keys(), key=lambda p: (p.y, p.x))
+            contacts = ga.body_contacts(gb)
+            body_involved = bool(contacts)
+            if ga.side != gb.side:
+                contacts.update(
+                    pin
+                    for pin in ga.pins.keys() & gb.pins.keys()
+                    if not (_pin_exempt(a, pin) and _pin_exempt(b, pin))
+                )
+            if not contacts:
+                continue
+            locs = sorted(contacts, key=lambda p: (p.y, p.x))
             loc_str = _format_location(locs[0], axis_labels)
             ra = instances[a].refdes
             rb = instances[b].refdes
-            # The PIN bit pulls pure pin-in-hole conflicts into this check
-            # (e.g. two through-hole leads in one hole from opposite sides).
-            # Keep the message truthful: only call it a body overlap when a
-            # body bit is actually involved on at least one contested hole.
-            body_involved = any(bits & _BODY_BITS for bits in real.values())
             if body_involved:
-                msg = (
-                    f"Component bodies overlap: {ra} and {rb} "
-                    f"({len(real)} hole(s), e.g. {loc_str})"
-                )
+                msg = f"Component bodies overlap: {ra} and {rb} (near {loc_str})"
             else:
                 msg = (
                     f"Component pins collide in a hole: {ra} and {rb} "
-                    f"({len(real)} hole(s), e.g. {loc_str})"
+                    f"(near {loc_str})"
                 )
             issues.append(
                 DRCIssue(

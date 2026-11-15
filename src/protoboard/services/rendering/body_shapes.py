@@ -68,7 +68,7 @@ def body_shape_for(
     placement: ComponentPlacement | None = None,
     instance: ComponentInstance | None = None,
     package_families: dict[str, PackageFamily] | None = None,
-) -> BodyShape:
+) -> PackageRenderer:
     """Return the appropriate :class:`BodyShape` for *defn*.
 
     A parametric package (resolved from the instance/definition/catalogue via
