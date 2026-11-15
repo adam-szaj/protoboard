@@ -1,21 +1,23 @@
 # Changing a placed component's package
 
-This is an implementation analysis, not an implemented interaction.
+Package changes are implemented as terminal floating transactions.
 
 ## Current behavior
 
-Properties already offers package choices and emits a component UUID and target
-address. `MainWindow._on_package_variant_changed` directly executes
-`SetComponentPackageVariantCommand`. That command replaces the instance's
-`package_variant` and supports undo, but does not reconcile wire geometry or
-validate the resulting placement.
+Properties emits a component UUID and target address.
+`EditController.begin_package_change` creates a `PackageChangeTransform` with an
+independent candidate instance map and layout. MainWindow commits a clear change
+immediately; otherwise `PackageChangeTool` keeps it floating. Existing symbolic
+armed-transform commands provide movement, rotation, confirmation and cancellation;
+clicking a pad relocates the candidate anchor. Leaving the tool cancels its preview
+and restores the Properties selector.
 
 Logical MetaPins, pin identities, schematic nets and PinKnot references are
 separate from physical package pins. A package change must preserve those
 logical identities and the component UUID. Do not remove and re-place the
 component or rebuild its pin identities.
 
-## Required transaction
+## Transaction
 
 1. Resolve an offered target package and validate its mapping for every connected
    logical pin. Reject a target that cannot represent an existing connection.
@@ -38,31 +40,29 @@ an unchecked placement.
 
 ## Existing mechanisms and gaps
 
-`ArmedTransform` and `ArmedTransformTool` provide preview, move/rotate/flip,
-confirmation and cancellation. Package changes need a terminal accept/cancel
-policy, because normal armed transforms can re-arm after completion. A
-package-only change must count as pending even if placement coordinates do not
-change.
+`PackageChangeTransform` specializes `ArmedTransform`; `PackageChangeTool`
+specializes the GUI armed tool. They terminate on accept/cancel instead of
+re-arming, and a package-only change counts as pending without any movement.
 
-`PreviewState` currently replaces layout while retaining live instances and a
-live-session body-collision callback. Extend preview context to include candidate
-instances consistently for rendering, pin positions, snapping, PadIndex and DRC.
-`SceneComposer` must render that same candidate context. Otherwise visuals and
-collision checks may use different packages.
+`PreviewState` carries candidate instances consistently through spatial reads,
+snapping, PadIndex and DRC body checks. `SceneComposer` draws those instances and
+the authoritative candidate layout, rebuilding cached geometry when the package
+changes even at an unchanged placement. New relevant DRC errors and mounting-side
+body/wire obstructions block acceptance. Unrelated existing DRC errors do not.
 
-`update_wires_for_move` calculates old and new pin positions from one resolved
-footprint. A package replacement needs two instance/package contexts, so it
-requires endpoint reconciliation rather than being treated as a plain move.
-Resolve attachment through logical PinKnot references, including a logical pin
-mapped to multiple physical pins. Do not inherit automatic wire-dropping behavior
-from ordinary drag conflict handling.
+The domain `package_change` helpers reconcile original and candidate pin
+positions using logical PinKnot references. The first physical pin of a logical
+mapping is the canonical endpoint anchor. Only attached wire endpoints move;
+interior vertices, layer transitions and unrelated far joints stay fixed. Skewed
+endpoint segments gain orthogonal bends. Every move recomputes from the original
+route to avoid accumulated edits. Collapsed fragments stay pending until a move
+makes them representable. Wires are never dropped automatically.
 
-`TransformDragSetCommand` already snapshots placement and wire geometry. It may
-be combined with the package command in a validated macro, or extended to record
-candidate instances. `package_variant`, placement offsets and package commands
-already have persistence/recording support; any new command needs a recording
-codec. Generated addresses need a reload test proving their catalogue entries
-can be reconstructed.
+The accepted transaction is one macro containing
+`SetComponentPackageVariantCommand` and `TransformDragSetCommand`. Existing
+recording codecs cover both. Project persistence stores the accepted package and
+geometry; saving while floating reads the unchanged committed state. Tests cover
+recording replay and reloading accepted package addresses.
 
 ## Verification
 

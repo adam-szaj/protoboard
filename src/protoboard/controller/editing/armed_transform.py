@@ -57,9 +57,11 @@ from protoboard.geometry import Point, Transform2D, Vector, rotation_about
 if TYPE_CHECKING:
     from protoboard.controller.editing.contexts import PreviewProjectContext
     from protoboard.controller.editing.drag_preferences import DragPreferences
+    from protoboard.controller.editing.preview_state import PreviewState
     from protoboard.controller.ports import KeyInput
     from protoboard.controller.selection.drop_resolution import ResolveFn
     from protoboard.domain.commands.base import Command, ComponentState
+    from protoboard.domain.components.instance import ComponentInstance
     from protoboard.domain.layout.drag_analysis import DragAnalysis
     from protoboard.domain.layout.layout import Layout
     from protoboard.domain.layout.wire import Fragment
@@ -165,6 +167,15 @@ class ArmedTransform:
     def preview_layout(self) -> Layout:
         """The live float pose, for the renderer to draw instead of the session's."""
         return self._preview_layout
+
+    def preview_instances(self) -> dict[uuid.UUID, ComponentInstance]:
+        """Instances corresponding to the preview geometry."""
+        return self._ctx.instances
+
+    def preview_context(self) -> PreviewState:
+        from protoboard.controller.editing.preview_state import PreviewState
+
+        return PreviewState(self._ctx, self._preview_layout)
 
     # -- introspection ------------------------------------------------------
 
@@ -423,7 +434,7 @@ class ArmedTransform:
         tree = GroupTree(getattr(self._layout, "groups", {}))
         if tree.world_transform(cid) != Transform2D.identity():
             return None
-        component = self._ctx.placed_component(cid)
+        component = self.preview_context().placed_component(cid)
         if component is None:
             return None
         families = getattr(self._ctx, "package_families", None)
@@ -456,7 +467,7 @@ class ArmedTransform:
         self._emit_preview()
 
     def _defn_for(self, cid: uuid.UUID) -> object | None:
-        component = self._ctx.placed_component(cid)
+        component = self.preview_context().placed_component(cid)
         return component.definition if component is not None else None
 
     @staticmethod
@@ -471,7 +482,6 @@ class ArmedTransform:
         from protoboard.controller.editing.drag_commit import (
             classify_drag_commit,
         )
-        from protoboard.controller.editing.preview_state import PreviewState
 
         if not self._is_transformed():
             return None
@@ -480,7 +490,7 @@ class ArmedTransform:
             # so the moved-component conflict must be read through the preview
             # (its PadIndex / snapshot come off ``session.layout``).
             return classify_drag_commit(
-                session=PreviewState(self._ctx, self._preview_layout),
+                session=self.preview_context(),
                 moved_comp_ids=set(self._comp_ids),
                 dragged_wire_ids=self._affected_wire_ids(),
                 drag_set_members=self._comp_ids,
@@ -526,9 +536,11 @@ class ArmedTransform:
         # The live layout is still at the original pose (the gesture only ever
         # touched the preview), so the command's apply — original → preview — is
         # the authoritative and only mutation of it.  No rewind needed.
+        if cmd is not None and not self._execute(cmd):
+            if self._status is not None:
+                self._status("Transform could not be applied")
+            return
         self._finished = True
-        if cmd is not None:
-            self._execute(cmd)
         if self._status is not None:
             self._status("Transform applied")
 

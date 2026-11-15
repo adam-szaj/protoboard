@@ -187,7 +187,8 @@ class PropertiesPanel(QWidget):
         self._wire_pin_point.currentIndexChanged.connect(self._populate_wire_pin)
         self._wire_pin_grp.hide()
         self._selected_wires: set[uuid.UUID] = set()
-        self._layout_changed_slot = self._refresh_wire_pins
+        self._layout_changed_slot = self._on_layout_changed
+        self._shown_package_variant: str | None = None
         layout.addWidget(self._wire_pin_grp)
         layout.addWidget(self._apply_btn)
 
@@ -403,6 +404,20 @@ class PropertiesPanel(QWidget):
             package_families=self._session.package_families,
         )
 
+    def _on_layout_changed(self) -> None:
+        if self._session is not None and self._current_id is not None:
+            placed = self._session.placed_component(self._current_id)
+            if placed is None:
+                self.clear_component()
+            elif placed.instance.package_variant != self._shown_package_variant:
+                self.show_component(
+                    placed.instance,
+                    placed.placement,
+                    placed.definition,
+                    package_families=self._session.package_families,
+                )
+        self._refresh_wire_pins()
+
     def _refresh_wire_pins(self) -> None:
         if (
             self._session is None
@@ -456,6 +471,7 @@ class PropertiesPanel(QWidget):
     ) -> None:
         self._component_grp.show()
         self._wire_pin_grp.hide()
+        self._shown_package_variant = inst.package_variant
         self._current_id = inst.id
         self._populate_basic_fields(inst, placement)
         self._rebuild_pin_offsets(

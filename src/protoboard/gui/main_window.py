@@ -66,7 +66,6 @@ from protoboard.domain.commands.component_cmds import (
     MoveComponentCommand,
     PlaceComponentCommand,
     SetComponentAppearanceCommand,
-    SetComponentPackageVariantCommand,
 )
 from protoboard.domain.commands.group_cmds import (
     RenameGroupCommand,
@@ -2495,13 +2494,62 @@ class MainWindow(QMainWindow):
         comp_id: uuid.UUID,
         package_variant: object,
     ) -> None:
+        from protoboard.gui.tools.package_change_tool import PackageChangeTool
+
         variant_str = str(package_variant) if package_variant is not None else None
-        cmd = SetComponentPackageVariantCommand(
-            component_id=comp_id,
-            new_variant=variant_str,
-        )
-        self._session.edit_controller.execute_command(cmd)
-        self._board_view.refresh()
+        instance = self._session.instances.get(comp_id)
+        if instance is None:
+            return
+        if self._session.autoroute_active:
+            self._status.showMessage(
+                "Package change is unavailable during autorouting", 4000
+            )
+            self._restore_package_properties(comp_id)
+            return
+        self._board_view.set_tool(self._select_tool)
+        if instance.package_variant == variant_str:
+            self._restore_package_properties(comp_id)
+            return
+        controller = self._session.edit_controller
+        try:
+            operation = controller.begin_package_change(
+                comp_id,
+                variant_str,
+                active_group_id=self._select_tool.current_group_id,
+            )
+        except ValueError as exc:
+            self._status.showMessage(str(exc), 6000)
+            self._restore_package_properties(comp_id)
+            return
+        if operation.can_commit():
+            controller.accept_transform()
+            self._restore_package_properties(comp_id)
+            self._board_view.refresh()
+        else:
+
+            def return_to() -> None:
+                self._tool_select()
+                self._board_view.setFocus()
+
+            self._board_view.set_tool(
+                PackageChangeTool(
+                    operation,
+                    active_group_id=self._select_tool.current_group_id,
+                    return_to=return_to,
+                    on_finish=lambda: self._restore_package_properties(comp_id),
+                )
+            )
+        self._board_view.setFocus()
+
+    def _restore_package_properties(self, comp_id: uuid.UUID) -> None:
+        placed = self._session.placed_component(comp_id)
+        if placed is not None:
+            self._props_panel.show_component(
+                placed.instance,
+                placed.placement,
+                placed.definition,
+                package_families=self._session.package_families,
+            )
 
     def _on_appearance_changed(
         self,

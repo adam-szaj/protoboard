@@ -22,7 +22,7 @@ import os
 import time
 import uuid
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Set
 from typing import TYPE_CHECKING
 
 import structlog as _structlog
@@ -466,14 +466,114 @@ class HeadlessSession:
         """
         return GroupTree(self._layout.groups)
 
-    def body_overlap_pairs(self, layout: Layout) -> list[tuple[uuid.UUID, uuid.UUID]]:
+    def body_overlap_pairs(
+        self,
+        layout: Layout,
+        *,
+        instances: dict[uuid.UUID, ComponentInstance] | None = None,
+    ) -> list[tuple[uuid.UUID, uuid.UUID]]:
         """Ask DRC for body/pin collision pairs in the supplied pose."""
         from protoboard.services.drc.engine import check_body_overlap
 
         return [
             (issue.affected_components[0], issue.affected_components[1])
-            for issue in check_body_overlap(layout, self.components, self.instances)
+            for issue in check_body_overlap(
+                layout,
+                self.components,
+                self.instances if instances is None else instances,
+            )
         ]
+
+    def package_change_conflicts(
+        self,
+        layout: Layout,
+        instances: dict[uuid.UUID, ComponentInstance],
+        component_id: uuid.UUID,
+        wire_ids: Set[uuid.UUID],
+    ) -> list[Point]:
+        """New relevant DRC errors and mounting-side body/wire obstructions.
+
+        Compare electrical SHORT membership rather than its display location:
+        the short's reported pins can be far from the edited endpoint.
+        Exceptions deliberately propagate so validation fails closed.
+        """
+        from protoboard.domain.board.pad_state import ComponentBody
+        from protoboard.services.drc.engine import DRCEngine
+
+        def signature(issue: DRCIssue) -> tuple[object, ...]:
+            return (
+                issue.code,
+                frozenset(issue.affected_nets),
+                frozenset(issue.affected_pins),
+                frozenset(issue.affected_wires),
+                frozenset(issue.affected_components),
+                () if issue.code == "SHORT" else tuple(issue.locations),
+            )
+
+        engine = DRCEngine()
+        baseline = {
+            signature(issue)
+            for issue in engine.check(
+                self.board, self.schematic, self.layout, self.components, self.instances
+            )
+            if issue.severity == "error"
+        }
+        points = []
+        for issue in engine.check(
+            self.board, self.schematic, layout, self.components, instances
+        ):
+            relevant = (
+                issue.code == "SHORT"
+                or component_id in issue.affected_components
+                or any(pin.component_id == component_id for pin in issue.affected_pins)
+                or bool(wire_ids & set(issue.affected_wires))
+            )
+            if (
+                issue.severity == "error"
+                and relevant
+                and signature(issue) not in baseline
+            ):
+                if issue.locations:
+                    points.extend(issue.locations)
+                else:
+                    pins = iter_pin_world_positions(
+                        component_id,
+                        placements=layout.placements,
+                        instances=instances,
+                        components=self.components,
+                        families=self.package_families,
+                    )
+                    points.append(
+                        next(pins, (0, layout.placements[component_id].position))[1]
+                    )
+
+        def body_wire_contacts(
+            pose: Layout, records: dict[uuid.UUID, ComponentInstance]
+        ) -> set[tuple[Point, uuid.UUID]]:
+            index = PadIndex(self.board, pose, self.schematic, self.components, records)
+            contacts: set[tuple[Point, uuid.UUID]] = set()
+            wire_ids_in_pose = {wire.id for wire in pose.wires}
+            for pad in index.iter_pads():
+                for occupants in pad.physically_blocked.values():
+                    if any(
+                        isinstance(item, ComponentBody)
+                        and item.id == component_id
+                        and item.blocks_routing
+                        for item in occupants
+                    ):
+                        contacts.update(
+                            (pad.position, item.id)
+                            for item in occupants
+                            if item.id in wire_ids_in_pose
+                        )
+            return contacts
+
+        previous_contacts = body_wire_contacts(self.layout, self.instances)
+        points.extend(
+            point
+            for point, _ in body_wire_contacts(layout, instances) - previous_contacts
+        )
+        return list(dict.fromkeys(points))
 
     def conflict_scanner(self, *, pad_index: PadIndex | None = None) -> ConflictScanner:
         """A :class:`ConflictScanner` over this session's live layout context.

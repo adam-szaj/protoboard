@@ -26,6 +26,7 @@ from protoboard.controller.view_options.layer_state import (
     Z_SELECTION,
 )
 from protoboard.controller.view_options.layers import LayerVisibility
+from protoboard.domain.board.pad_state import PadIndex
 from protoboard.domain.layout.group_ownership import OwnershipResolver
 from protoboard.domain.layout.group_tree import GroupTree
 from protoboard.domain.layout.knot import JointKnot, WirePinKnot
@@ -52,6 +53,7 @@ from protoboard.services.routing.net_status import routed_net_ids
 if TYPE_CHECKING:
     from protoboard.controller.view_options.layer_state import LayerState
     from protoboard.controller.view_options.theme import Theme
+    from protoboard.domain.components.instance import ComponentInstance
     from protoboard.domain.layout.layout import Layout
     from protoboard.domain.layout.pin_pad_classification import PinPadInfo
     from protoboard.geometry import Point
@@ -64,6 +66,7 @@ class SceneComposer:
 
     def __init__(self, view: BoardView) -> None:
         self._view = view
+        self._rendered_instances: dict[uuid.UUID, ComponentInstance] = {}
         # comp_id → QGraphicsItemGroup; persists across refreshes for reuse.
         self._comp_groups: dict[uuid.UUID, object] = {}
         # comp_id → label QGraphicsItemGroup (refdes / pin names / lock) drawn
@@ -165,6 +168,15 @@ class SceneComposer:
             return armed.preview_layout()
         return session.layout
 
+    def _render_instances(
+        self, session: EditorSession
+    ) -> dict[uuid.UUID, ComponentInstance]:
+        """Use the same armed candidate geometry as the rendered layout."""
+        armed = session.edit_controller.armed_transform
+        if armed is not None and not armed.finished:
+            return armed.preview_instances()
+        return session.instances
+
     @traced()
     def refresh(self) -> None:
         """Update the scene to reflect current session state.
@@ -190,6 +202,10 @@ class SceneComposer:
         # the components / wires / knots / ratsnest / groups from whichever is
         # the current pose — the preview when armed, else the live layout.
         render_layout = self._render_layout(session)
+        render_instances = self._render_instances(session)
+        if render_instances != self._rendered_instances:
+            self.clear_group_fingerprints()
+            self._rendered_instances = dict(render_instances)
 
         # Shared render inputs, computed once and passed down to the phases.
         layers = view.layer_state()
@@ -419,7 +435,7 @@ class SceneComposer:
         update_component_groups(
             scene,
             render_layout.placements,
-            session.instances,
+            self._render_instances(session),
             session.components,
             self._comp_groups,  # type: ignore[arg-type]
             self._comp_fingerprints,
@@ -476,12 +492,20 @@ class SceneComposer:
                 render_pin_pads,
             )
 
-            pp_records = list(
-                classify_pin_pads(
-                    session.pad_index(),
-                    session.layout,
+            layout = self._render_layout(session)
+            instances = self._render_instances(session)
+            index = (
+                session.pad_index()
+                if instances == session.instances and layout is session.layout
+                else PadIndex(
+                    session.board,
+                    layout,
+                    session.schematic,
+                    session.components,
+                    instances,
                 )
             )
+            pp_records = list(classify_pin_pads(index, layout))
             self._pin_pad_items = self._rebuild_item_list(
                 scene,
                 self._pin_pad_items,
@@ -527,7 +551,7 @@ class SceneComposer:
                     scene,
                     session.schematic,
                     render_layout.placements,
-                    session.instances,
+                    self._render_instances(session),
                     session.components,
                     routed_nets=routed,
                     theme=theme,
@@ -542,7 +566,7 @@ class SceneComposer:
                     scene,
                     render_layout,
                     render_layout.placements,
-                    session.instances,
+                    self._render_instances(session),
                     session.components,
                     wires=list(render_layout.wires),
                     theme=theme,

@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Set
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 from protoboard.domain.commands.base import SchematicState
@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     from protoboard.domain.axis_labels_settings import AxisLabelSettings
     from protoboard.domain.board.pad_state import PadIndex
     from protoboard.domain.commands.base import CommandStack, ComponentState
+    from protoboard.domain.components.instance import ComponentInstance
     from protoboard.domain.components.package import PackageFamily
     from protoboard.domain.components.resolution import PlacedComponent
     from protoboard.domain.connectivity.incremental import ConnectivityGraph
@@ -35,6 +36,14 @@ class ProjectModel(SchematicState, Protocol):
     package_families: dict[str, PackageFamily]
     axis_label_settings: AxisLabelSettings
 
+    def package_change_conflicts(
+        self,
+        layout: Layout,
+        instances: dict[uuid.UUID, ComponentInstance],
+        component_id: uuid.UUID,
+        wire_ids: Set[uuid.UUID],
+    ) -> list[Point]: ...
+
 
 @runtime_checkable
 class SpatialQueries(Protocol):
@@ -50,7 +59,10 @@ class SpatialQueries(Protocol):
     ) -> int | None: ...
     def component_bbox(self, comp_id: uuid.UUID) -> Rect | None: ...
     def body_overlap_pairs(
-        self, layout: Layout
+        self,
+        layout: Layout,
+        *,
+        instances: dict[uuid.UUID, ComponentInstance] | None = None,
     ) -> list[tuple[uuid.UUID, uuid.UUID]]: ...
     def cached_plated_through_pads(self) -> set[Point]: ...
 
@@ -125,8 +137,19 @@ class EditingContext(
 class PreviewProjectContext(ProjectModel, Protocol):
     """Project and pose reads used by snap and drag classification."""
 
+    def package_change_conflicts(
+        self,
+        layout: Layout,
+        instances: dict[uuid.UUID, ComponentInstance],
+        component_id: uuid.UUID,
+        wire_ids: Set[uuid.UUID],
+    ) -> list[Point]: ...
+
     def body_overlap_pairs(
-        self, layout: Layout
+        self,
+        layout: Layout,
+        *,
+        instances: dict[uuid.UUID, ComponentInstance] | None = None,
     ) -> list[tuple[uuid.UUID, uuid.UUID]]: ...
 
     def placed_component(self, comp_id: uuid.UUID) -> PlacedComponent | None: ...

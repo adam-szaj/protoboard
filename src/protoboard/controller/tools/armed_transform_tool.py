@@ -117,7 +117,14 @@ class ArmedTransformTool(ControllerTool):
         # narrow to the controller surface this tool actually drives.
         view = cast("_ViewProto", view)
         self._view = view
-        self._begin_transform_args = lambda: session.edit_controller.begin_transform(
+        self._begin_transform_args = lambda: self._begin_transform(session)
+        self._armed = self._begin_transform_args()
+        self._draw_pivot_markers()
+        self._status(self._armed.status_hint())
+        view.notify_controller_state(self.state)
+
+    def _begin_transform(self, session: EditingContext) -> ArmedTransform:
+        return session.edit_controller.begin_transform(
             self._comp_ids,
             self._group_id,
             active_group_id=self._active_group_id,
@@ -126,10 +133,6 @@ class ArmedTransformTool(ControllerTool):
             preview=self._on_preview,
             status=lambda msg: self._status(msg),
         )
-        self._armed = self._begin_transform_args()
-        self._draw_pivot_markers()
-        self._status(self._armed.status_hint())
-        view.notify_controller_state(self.state)
 
     def deactivate(self) -> None:
         # Cancel a still-live transform so leaving the tool reverts a half-done

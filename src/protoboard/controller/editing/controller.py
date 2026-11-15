@@ -93,6 +93,7 @@ if TYPE_CHECKING:
     from protoboard.controller.editing.armed_transform import ArmedTransform
     from protoboard.controller.editing.drag_preferences import DragPreferences
     from protoboard.controller.editing.item_handle import HandleKind
+    from protoboard.controller.editing.package_change import PackageChangeTransform
     from protoboard.controller.editing.placement_conflict import PlacementPrompts
     from protoboard.controller.editing.wire_nets import NetMergePrompt
     from protoboard.controller.ports.drc import DRCIssue
@@ -1363,6 +1364,28 @@ class EditController:
         )
         return self._armed
 
+    def begin_package_change(
+        self,
+        component_id: uuid.UUID,
+        new_variant: str | None,
+        *,
+        active_group_id: uuid.UUID,
+    ) -> PackageChangeTransform:
+        """Prepare a package/placement/wire preview; leave committed state intact."""
+        from protoboard.controller.editing.package_change import PackageChangeTransform
+
+        if self._armed is not None:
+            self.cancel_transform()
+        operation = PackageChangeTransform(
+            self._state,
+            component_id,
+            new_variant,
+            snap=lambda raw: self.snap(raw, active_group_id=active_group_id),
+            execute=self._execute,
+        )
+        self._armed = operation
+        return operation
+
     def rotate_armed(self, delta: int) -> None:
         """Step the armed transform ±90° (no-op when nothing is armed)."""
         if self._armed is not None:
@@ -1427,9 +1450,7 @@ class EditController:
         # layout stays pristine) so a pivot-click lands on the moved pins.
         state: PreviewProjectContext = self._state
         if self._armed is not None:
-            from protoboard.controller.editing.preview_state import PreviewState
-
-            state = PreviewState(self._state, self._armed.preview_layout())
+            state = self._armed.preview_context()
         groups = state.layout.groups
         tree = state.group_tree()
         active_group = groups.get(active_group_id)
