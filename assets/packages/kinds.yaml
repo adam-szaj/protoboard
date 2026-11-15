@@ -14,6 +14,7 @@
 packages:
   - name: dip_ic
     kind: dip_ic
+    label_template: "DIP-{pins.count}"
     extends: prism_dil
     color: "#2b2b30"        # dark moulded epoxy
     dims: {ly: auto, lx: auto}
@@ -21,6 +22,7 @@ packages:
 
   - name: wdip_ic
     kind: wdip_ic
+    label_template: "WDIP-{pins.count}"
     extends: prism_dil
     color: "#2b2b30"
     dims: {ly: auto, lx: auto}
@@ -28,6 +30,7 @@ packages:
 
   - name: dip_ic_socket
     kind: dip_ic_socket
+    label_template: "DIP-{pins.count}-socket"
     extends: prism_dil
     color: "#505057"
     dims: {ly: auto, lx: auto}
@@ -35,6 +38,7 @@ packages:
 
   - name: wdip_ic_socket
     kind: wdip_ic_socket
+    label_template: "WDIP-{pins.count}-socket"
     extends: prism_dil
     color: "#505057"
     dims: {ly: auto, lx: auto}
@@ -42,6 +46,7 @@ packages:
 
   - name: dip_switch
     kind: dip_switch
+    label_template: "DIP-{pins.count}-switch"
     extends: prism_dil
     color: "#c8433c"        # red switch housing
     dims: {ly: auto, lx: auto}

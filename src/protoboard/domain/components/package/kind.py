@@ -48,6 +48,10 @@ from protoboard.domain.components.package.kind_nodes import (
     KIND_NODES,
     KindNode,
 )
+from protoboard.domain.components.package.labels import (
+    concrete_label_values,
+    render_label,
+)
 from protoboard.domain.components.package.loader import (
     PackageDefError,
     build_package,
@@ -166,8 +170,8 @@ def _generate_with_template(
     node: KindNode,
     gen: PackageGenerator,
     ctx: GeneratorContext,
-) -> GeneratorContext:
-    """Run the shared generator with a template, then build returned values.
+) -> tuple[GeneratorContext, bool]:
+    """Run the generator; report whether the loader rendered the template label.
 
     The loader callback preserves authored ``auto`` values for the UI while
     validating the generator's concrete values through ordinary build_package.
@@ -181,14 +185,14 @@ def _generate_with_template(
         raise PackageDefError(f"{node.kind}: {exc}") from exc
     out = gen.generate(dataclasses.replace(ctx, values=filled, schema=schema))
     if out.package is not None or out.residual is not None:
-        return out
+        return out, False
     pkg = build_package(
         tree,
         node.kind,
         lineage=node.lineage,
         resolve_auto=lambda _: dict(out.values),
     )
-    return out.with_package(pkg)
+    return out.with_package(pkg), True
 
 
 def build_kind_package(
@@ -285,11 +289,10 @@ def build_kind_package(
                 ctx, values=values, package=None, residual=None
             )
             node = KIND_NODES.get(current) if final else None
-            out = (
-                _generate_with_template(node, gen, step_ctx)
-                if node is not None
-                else gen.generate(step_ctx)
-            )
+            if node is not None:
+                out, label_rendered = _generate_with_template(node, gen, step_ctx)
+            else:
+                out, label_rendered = gen.generate(step_ctx), False
             if out.residual is not None:
                 # Redirect to another kind — loop; the completeness check at
                 # the top decides whether it builds or surfaces.
@@ -318,6 +321,25 @@ def build_kind_package(
             if root not in lineage:
                 lineage = (root, *lineage)
             changes: dict[str, Any] = {"lineage": lineage}
+            # A template-built body already rendered against resolved values.
+            # Concrete generator output needs the same label step here, before
+            # declared auto/null values are restored as UI metadata.
+            label_values = deep_merge(node.merged if node is not None else {}, values)
+            label_values = deep_merge(label_values, dict(out.values))
+            if "label_template" in label_values and not label_rendered:
+                concrete_values = deep_merge(
+                    concrete_label_values(out.values),
+                    concrete_label_values(pkg.raw_values or {}),
+                )
+                concrete_values["pins"] = deep_merge(
+                    dict(concrete_values.get("pins") or {}), {"count": pkg.pin_count()}
+                )
+                try:
+                    changes["display_label"] = render_label(
+                        label_values["label_template"], concrete_values
+                    )
+                except ValueError as exc:
+                    raise PackageDefError(f"{current}: {exc}") from exc
             if "kind" in field_names:
                 changes["kind"] = current
             color = (

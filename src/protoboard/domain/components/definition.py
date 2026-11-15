@@ -96,8 +96,8 @@ class PackageOption:
     A component's logical identity (name/MetaPins/class) is separate from the
     packages it can be placed in. Every option is a reference into the
     package-family catalogue. ``group/name`` is the picker path; the loader
-    defaults ``group`` to the authored reference. ``style`` overrides the list's
-    ``footprint_style`` for this entry only.
+    groups multi-variant families automatically when ``group`` is omitted.
+    ``style`` overrides the list's ``footprint_style`` for this entry only.
     """
 
     name: str

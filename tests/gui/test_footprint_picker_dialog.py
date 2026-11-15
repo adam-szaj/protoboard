@@ -316,7 +316,9 @@ class TestDefaultProvider:
         ]
 
     @pytest.mark.parametrize("group", [None, "Parts/Radial"])
-    def test_picker_path_uses_group_or_authored_ref(self, group, qtbot) -> None:
+    def test_picker_path_uses_explicit_group_without_technical_refs(
+        self, group, qtbot
+    ) -> None:
         from protoboard.services.library.loader import _component_from_dict
 
         families: dict = {}
@@ -339,7 +341,7 @@ class TestDefaultProvider:
         )
         provider = DefaultFootprintChoiceProvider(families)
         options = provider.options(definition)
-        expected = tuple((group or "$generic-prism").split("/"))
+        expected = tuple(group.split("/")) if group else ()
         assert [option.namespace for option in options] == [expected, expected]
         assert [option.label for option in options] == [
             option.name for option in definition.package_options
@@ -349,13 +351,16 @@ class TestDefaultProvider:
         ]
         dialog = FootprintPickerDialog(provider, [], options)
         qtbot.addWidget(dialog)
-        assert dialog._tree.topLevelItemCount() == 1
-        parent = dialog._tree.topLevelItem(0)
-        for _ in expected[1:]:
-            parent = parent.child(0)
-        assert parent.childCount() == 2
+        if expected:
+            assert dialog._tree.topLevelItemCount() == 1
+            parent = dialog._tree.topLevelItem(0)
+            for _ in expected[1:]:
+                parent = parent.child(0)
+            assert parent.childCount() == 2
+        else:
+            assert dialog._tree.topLevelItemCount() == 2
 
-    def test_slashes_in_ref_and_name_form_picker_levels(self) -> None:
+    def test_single_variant_ref_is_hidden_but_name_path_is_kept(self) -> None:
         base = sil_family(2)
         assert base is not None
         definition = ComponentDefinition(
@@ -364,7 +369,7 @@ class TestDefaultProvider:
             package_options=(PackageOption("Sizes/Small", "sil-2/std"),),
         )
         option = DefaultFootprintChoiceProvider({"sil-2": base}).options(definition)[0]
-        assert option.namespace == ("sil-2", "std", "Sizes")
+        assert option.namespace == ("Sizes",)
         assert option.label == "Small"
 
     def test_package_footprints_not_kind(self, lib_and_cat) -> None:
@@ -570,3 +575,101 @@ class TestRecentVariants:
         assert dlg._recent_list.currentRow() == 0  # top pre-selected
         dlg._confirm_recent(dlg._recent_list.item(0))  # the one-confirm path
         assert dlg.chosen_address == built
+
+
+def test_inline_dip_labels_hide_technical_addresses(tmp_path, qtbot):
+    from protoboard.services.library.loader import load_library
+
+    (tmp_path / "ic.yaml").write_text(
+        "components:\n  - name: TestAmp\n    pins: {count: 8}\n"
+        "    package: {ref: '$dip_ic'}\n"
+    )
+    library = load_library([tmp_path], package_families={})
+    provider = DefaultFootprintChoiceProvider(library.package_families)
+    options = provider.options(library.get("TestAmp"))
+    assert [view.label for view in options] == ["DIP-8", "DIP-8-socket"]
+    assert [view.namespace for view in options] == [(), ()]
+    assert [view.address for view in options] == [
+        "TestAmp-package/std",
+        "TestAmp-TestAmp-package-socket-package/std",
+    ]
+    dialog = FootprintPickerDialog(provider, [], options)
+    qtbot.addWidget(dialog)
+    assert dialog._tree.topLevelItemCount() == 2
+    assert all(dialog._tree.topLevelItem(i).childCount() == 0 for i in range(2))
+
+
+def test_recent_choice_uses_current_package_label(monkeypatch):
+    import dataclasses
+
+    from protoboard.gui import recent_footprints
+
+    family = sil_family(2)
+    package = dataclasses.replace(family.variants[0].package, display_label="Header-2")
+    family = dataclasses.replace(
+        family, variants=(PackageVariant("std", "Header-2", package),)
+    )
+    address = family.address("std")
+    monkeypatch.setattr(
+        recent_footprints,
+        "load",
+        lambda: [
+            recent_footprints.RecentFootprint("J", address, "J-package/std/J-package")
+        ],
+    )
+    provider = DefaultFootprintChoiceProvider({family.family_id: family})
+    assert provider.recent("J", {address}) == [
+        PackageOptionView(label="Header-2", address=address)
+    ]
+
+
+def test_single_variant_family_is_one_leaf_without_std_group():
+    family = sil_family(2)
+    definition = ComponentDefinition(
+        name="J",
+        meta_pins=(MetaPin(("A",)), MetaPin(("B",))),
+        package_options=(PackageOption("Header", family.family_id),),
+    )
+    options = DefaultFootprintChoiceProvider({family.family_id: family}).options(
+        definition
+    )
+    assert [(v.label, v.namespace, v.address) for v in options] == [
+        ("Header", (), family.address("std"))
+    ]
+
+
+def test_template_label_slashes_do_not_create_tree_levels():
+    import dataclasses
+
+    family = sil_family(2)
+    package = dataclasses.replace(
+        family.variants[0].package, display_label="Header / 2"
+    )
+    family = dataclasses.replace(
+        family, variants=(PackageVariant("std", "Header", package),)
+    )
+    definition = ComponentDefinition(
+        name="J",
+        meta_pins=(MetaPin(("A",)), MetaPin(("B",))),
+        package_options=(PackageOption("Technical", family.address("std")),),
+    )
+    options = DefaultFootprintChoiceProvider({family.family_id: family}).options(
+        definition
+    )
+    assert options[0].label == "Header / 2"
+    assert options[0].namespace == ()
+
+
+def test_single_variant_reference_used_as_default_name_is_not_a_tree_path():
+    family = sil_family(2)
+    address = family.address("std")
+    definition = ComponentDefinition(
+        name="J",
+        meta_pins=(MetaPin(("A",)), MetaPin(("B",))),
+        package_options=(PackageOption(address, address),),
+    )
+    view = DefaultFootprintChoiceProvider({family.family_id: family}).options(
+        definition
+    )[0]
+    assert view.label == family.variants[0].label
+    assert view.namespace == ()

@@ -235,8 +235,8 @@ def _parse_package_options(
         except (TypeError, ValueError) as exc:
             raise SerializationError(f"{source}: {exc}") from exc
         raw_ref = entry.get("ref")
-        group = entry.get("group", raw_ref if raw_ref is not None else "")
-        if not isinstance(group, str):
+        group = entry.get("group")
+        if group is not None and not isinstance(group, str):
             raise SerializationError(f"{source}: package option group must be a string")
         package_raw = entry.get("package")
         if raw_ref is not None and package_raw is not None:

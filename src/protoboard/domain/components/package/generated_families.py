@@ -152,16 +152,29 @@ def offered_package_options(
     for option in defn.package_options:
         family = families.get(option.ref)
         if family is not None:
-            offered.extend(
-                dataclasses.replace(
-                    option,
-                    name=f"{option.name}/{variant.variant_id}",
-                    ref=family.address(variant.variant_id),
+            single = len(family.variants) == 1
+            for variant in family.variants:
+                offered.append(
+                    dataclasses.replace(
+                        option,
+                        name=variant.package.display_label
+                        or (option.name if single else variant.label),
+                        ref=family.address(variant.variant_id),
+                        group=(
+                            option.group
+                            if single or option.group is not None
+                            else option.name
+                        ),
+                    )
                 )
-                for variant in family.variants
-            )
-        elif resolve_variant(families, option.ref) is not None:
-            offered.append(option)
+        else:
+            resolved = resolve_variant(families, option.ref)
+            if resolved is not None:
+                offered.append(
+                    dataclasses.replace(
+                        option, name=resolved.package.display_label or option.name
+                    )
+                )
     return offered
 
 

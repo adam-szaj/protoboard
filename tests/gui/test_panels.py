@@ -665,12 +665,12 @@ class TestLibraryPanelBodyPicker:
         assert placed == [("R", "r-tht/DIN/0207")]
         assert opened == []  # dialog never constructed
 
-    def test_footprints_list_labels_are_symbol_name(
+    def test_footprints_list_labels_come_from_package_templates(
         self,
         qtbot: object,
         tmp_path: object,
     ) -> None:
-        # A component labels each package option as "symbol_name".
+        # Package templates name ICs independently of component identity.
         from pathlib import Path
 
         from pytestqt.qtbot import QtBot
@@ -693,7 +693,7 @@ class TestLibraryPanelBodyPicker:
         qtbot.addWidget(panel)
         panel.set_package_families(lib.package_families)
         labels = [o.label for o in panel._choice.options(lib.get("U_DIP14"))]
-        assert labels == ["U_DIP-14", "U_WDIP-14"]
+        assert labels == ["DIP-14", "WDIP-14", "DIP-14-socket", "WDIP-14-socket"]
 
     def test_recently_used_footprint_offered_first(
         self,

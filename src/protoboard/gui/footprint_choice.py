@@ -143,14 +143,32 @@ class DefaultFootprintChoiceProvider:
         )
 
         for option in offered_package_options(defn, self._families):
-            group = option.group if option.group is not None else option.ref
-            path = [part for part in f"{group}/{option.name}".split("/") if part]
+            family = self._families.get(option.ref.rpartition("/")[0])
+            variant = resolve_variant(self._families, option.ref)
+            if option.group is not None:
+                namespace = tuple(part for part in option.group.split("/") if part)
+            elif family is not None and len(family.variants) > 1:
+                namespace = (family.display_label,)
+            else:
+                namespace = ()
+            # A rendered label is literal text, never an address or tree path.
+            if variant is not None and variant.package.display_label:
+                label = variant.package.display_label
+            elif variant is not None and (
+                option.name == option.ref
+                or (family is not None and option.name == family.family_id)
+            ):
+                label = variant.label
+            else:
+                path = [part for part in option.name.split("/") if part]
+                label = path[-1]
+                namespace += tuple(path[:-1])
             out.append(
                 PackageOptionView(
-                    label=path[-1],
+                    label=label,
                     address=option.ref,
                     is_kind=self._ref_is_kind(option.ref),
-                    namespace=tuple(path[:-1]),
+                    namespace=namespace,
                 )
             )
         return out
@@ -182,8 +200,12 @@ class DefaultFootprintChoiceProvider:
             if r.definition_ref == defn_ref and r.address in offered:
                 # A recorded pick is an already-built package address, so it is
                 # never a kind (re-using it is one confirm, no second pop-up).
+                variant = resolve_variant(self._families, r.address)
+                label = variant.package.display_label if variant is not None else None
                 out.append(
-                    PackageOptionView(label=r.label, address=r.address, is_kind=False)
+                    PackageOptionView(
+                        label=label or r.label, address=r.address, is_kind=False
+                    )
                 )
         return out
 
@@ -318,7 +340,7 @@ class DefaultFootprintChoiceProvider:
             return None  # still-missing parameters — nothing to place yet
 
         gen_cls = KIND_GENERATORS.get(kind)
-        label = (
+        label = result.package.display_label or (
             gen_cls(kind).variant_label(kind, ctx)
             if gen_cls is not None
             else f"{kind}-{pin_count}"

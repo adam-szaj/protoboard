@@ -23,6 +23,7 @@ from protoboard.domain.components.package.body import (
     LeadArrangement,
     MountStyle,
 )
+from protoboard.domain.components.package.labels import render_label
 from protoboard.domain.components.package.offsets import (
     cumulative_positions,
     expand_direction,
@@ -657,6 +658,11 @@ def build_package(
             f"pin count {leads.pin_count}"
         )
     raw_values["pins"]["count"] = leads.pin_count
+    label_values = deep_merge(merged, {"pins": {"count": leads.pin_count}})
+    try:
+        display_label = render_label(merged.get("label_template"), label_values)
+    except ValueError as exc:
+        raise PackageDefError(f"{pkg}: {exc}") from exc
     bendable_pins = _bendable_pins(merged.get("bendable_pins"), leads.pin_count, pkg)
     dims = merged.get("dims") or {}
     _validate_dims(dims, str(shape), pkg, schema)
@@ -682,6 +688,7 @@ def build_package(
             flat_radius_mm=_opt_float(flat_r),
             flat_normal=_flat_normal(dims.get("flat_normal"), pkg),
             schema=schema,
+            display_label=display_label,
             raw_values=raw_values,
             lineage=lineage,
             bendable_pins=bendable_pins,
@@ -701,6 +708,7 @@ def build_package(
             edge=_edge(edge_raw, EdgeStyle.ROUNDED, pkg),
             color=color,
             schema=schema,
+            display_label=display_label,
             raw_values=raw_values,
             lineage=lineage,
             bendable_pins=bendable_pins,
@@ -737,6 +745,7 @@ def build_package(
         mount=_mount_style(merged.get("mount"), pkg),
         mount_points=_mount_points(merged.get("mount_points"), pkg),
         schema=schema,
+        display_label=display_label,
         raw_values=raw_values,
         lineage=lineage,
         bendable_pins=bendable_pins,

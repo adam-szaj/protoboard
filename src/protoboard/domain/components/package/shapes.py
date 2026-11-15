@@ -140,6 +140,8 @@ class Package(Footprint):
     lineage: tuple[str, ...]
     bendable_pins: Mapping[int, PinBendSpec]
 
+    display_label: str | None = None
+
     body_blocks_routing: bool = False
 
     @abstractmethod
@@ -382,6 +384,7 @@ class Cylinder(Package):
     bendable_pins: Mapping[int, PinBendSpec] = field(
         default_factory=_empty_bendable_pins, hash=False
     )
+    display_label: str | None = field(default=None, compare=False, hash=False)
 
     def __post_init__(self) -> None:
         if self.flat_radius_mm is not None:
@@ -535,6 +538,7 @@ class Prism(Package):
     bendable_pins: Mapping[int, PinBendSpec] = field(
         default_factory=_empty_bendable_pins, hash=False
     )
+    display_label: str | None = field(default=None, compare=False, hash=False)
 
     body_blocks_routing: bool = False
     # Fixed longitudinal axis for housings whose row pitch exceeds their length.
@@ -666,6 +670,7 @@ class Disc(Package):
     bendable_pins: Mapping[int, PinBendSpec] = field(
         default_factory=_empty_bendable_pins, hash=False
     )
+    display_label: str | None = field(default=None, compare=False, hash=False)
 
     def pin_count(self) -> int:
         return self.leads.pin_count
