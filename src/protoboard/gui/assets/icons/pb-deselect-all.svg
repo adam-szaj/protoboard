@@ -1,0 +1,5 @@
+<!-- SPDX-License-Identifier: MIT -->
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#202428" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+  <title>Deselect All</title>
+  <path d="M3 8V3h5m8 0h5v5M3 16v5h5" stroke-dasharray="2 2"/><rect x="8" y="8" width="8" height="8" rx="1"/><path d="m17 17 5 5m0-5-5 5"/>
+</svg>

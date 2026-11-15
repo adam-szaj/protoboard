@@ -1,0 +1,5 @@
+<!-- SPDX-License-Identifier: MIT -->
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#202428" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+  <title>Exit Group</title>
+  <path d="M11 3H3v18h8m4-14 5 5-5 5m-7-5h12" stroke-dasharray="2 2"/><path d="m15 7 5 5-5 5m-7-5h12"/>
+</svg>

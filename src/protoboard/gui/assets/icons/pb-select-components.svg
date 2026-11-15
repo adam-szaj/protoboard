@@ -1,0 +1,5 @@
+<!-- SPDX-License-Identifier: MIT -->
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#202428" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+  <title>Select Components</title>
+  <path d="M3 8V3h5m8 0h5v5M3 16v5h5" stroke-dasharray="2 2"/><rect x="7" y="7" width="9" height="9" rx="1"/><path d="M5 9h2m-2 5h2M9 5v2m5-2v2"/><path d="m15 19 2 2 5-5"/>
+</svg>

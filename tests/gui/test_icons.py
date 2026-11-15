@@ -19,6 +19,57 @@ from protoboard.gui.keybindings import KeyBindings
 from protoboard.gui.toolbar_config import load_toolbar_config
 
 
+@pytest.mark.parametrize(
+    "action_id",
+    [
+        "close_project",
+        "quit",
+        "rotate_around_point",
+        "flip",
+        "component_move_to_side",
+        "simplify_wire",
+        "merge_wires",
+        "wire_convert_from_wire_pin",
+        "net_new",
+        "net_rename",
+        "net_set_color",
+        "net_clear_color",
+        "net_toggle_global",
+        "net_delete",
+        "pin_assign_net",
+        "disconnect_pin",
+        "exit_group",
+        "group_rename",
+        "board_resize",
+        "board_spread",
+        "select_all",
+        "deselect_all",
+        "select_all_components",
+        "deselect_all_components",
+        "select_all_wires",
+        "deselect_all_wires",
+        "clear_highlight",
+        "layer_1",
+        "layer_6",
+        "layer_8",
+        "layer_9",
+        "layers_reset",
+        "fullscreen",
+        "customize_toolbars",
+        "filter_toggle_components",
+        "filter_toggle_wires",
+        "filter_toggle_groups",
+        "highlight_cycle",
+        "relation_cycle_back",
+        "highlight_toggle",
+    ],
+)
+def test_standard_actions_have_icons(qapp: QApplication, action_id: str) -> None:
+    spec = next(spec for spec in ALL_ACTIONS if spec.id == action_id)
+    assert spec.icon is not None
+    assert not load_icon(spec.icon).isNull()
+
+
 def test_default_toolbar_actions_have_bundled_icons(
     qapp: QApplication, tmp_path: Path
 ) -> None:

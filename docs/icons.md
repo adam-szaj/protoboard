@@ -4,7 +4,7 @@ The original SVG artwork is licensed under the project's MIT license.
 
 [Preview on light and dark backgrounds](images/icons-preview.svg)
 
-- `src/protoboard/gui/assets/icons/pb-*.svg`: 34 toolbar/menu icons, 24 × 24
+- `src/protoboard/gui/assets/icons/pb-*.svg`: 66 toolbar/menu icons, 24 × 24
   viewBox, 1.75-unit rounded strokes and transparent backgrounds.
 - `src/protoboard/gui/assets/icons/protoboard.svg`: application/window icon,
   a green pad grid with a gold routed wire, 64 × 64 viewBox.

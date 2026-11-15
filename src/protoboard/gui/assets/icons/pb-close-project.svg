@@ -1,0 +1,5 @@
+<!-- SPDX-License-Identifier: MIT -->
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#202428" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+  <title>Close Project</title>
+  <path d="M3 8V5h6l2 3h10v12H3Z"/><path d="m10 12 6 5m0-5-6 5"/>
+</svg>
