@@ -43,10 +43,12 @@ class _PadContext:
     PadIndex authority + pin-net maps + board pads.
 
     Built once per ``optimize()`` call from the immutable RouteRequest and
-    the wires from the current AutorouteResult.
+    the wires from the current AutorouteResult, keeping existing project
+    wires outside the result as read-only collision obstacles.
     """
 
     pad_index: PadIndex
+    obstacle_wires: list[Wire]
     all_pins: set[Point]
     pad_to_net: dict[Point, uuid.UUID]
     pin_net_map: dict[Point, uuid.UUID]
@@ -134,9 +136,12 @@ def _build_pad_context(
 
     all_board_pads = board_pads_union(board)
 
+    # Result geometry supersedes a snapshot wire with the same identity.
+    result_ids = {wire.id for wire in wires}
+    obstacle_wires = [wire for wire in worker_layout.wires if wire.id not in result_ids]
     layout_for_pads = Layout(
         placements=dict(worker_layout.placements),  # type: ignore[arg-type]
-        wires=WireCollection(list(wires)),
+        wires=WireCollection([*obstacle_wires, *wires]),
     )
     layout_for_pads.ensure_root_group()
     pad_index = PadIndex(
@@ -149,6 +154,7 @@ def _build_pad_context(
 
     return _PadContext(
         pad_index=pad_index,
+        obstacle_wires=obstacle_wires,
         all_pins=all_pins,
         pad_to_net=pad_to_net,
         pin_net_map=pin_net_map,
@@ -211,6 +217,7 @@ class SimplifyOptimizer:
             mode=eff_mode,
             board_pads=ctx.all_board_pads,
             pad_index=ctx.pad_index,
+            obstacle_wires=ctx.obstacle_wires,
         )
 
         return AutorouteResult(
@@ -286,7 +293,7 @@ class InsulatedToBareOptimizer:
         # the pin sitting on either of its endpoints; lookup via
         # ``pin_net_map`` (keyed by Point).
         wire_to_net: dict[uuid.UUID, uuid.UUID | None] = {}
-        for w in result.wires:
+        for w in [*ctx.obstacle_wires, *result.wires]:
             net_id: uuid.UUID | None = None
             for endpoint in (w.path[0], w.path[-1]):
                 net_candidate = ctx.pin_net_map.get(endpoint)
@@ -358,7 +365,7 @@ class InsulatedToBareOptimizer:
 
             # 4. Bare×bare against all other wires (including those just
             #    flipped in this pass).
-            other_wires = [w for w in working if w.id != cur.id]
+            other_wires = ctx.obstacle_wires + [w for w in working if w.id != cur.id]
             other_nets = {w.id: wire_to_net.get(w.id) for w in other_wires}
             if not candidate_safe_against_others(
                 candidate_segs,

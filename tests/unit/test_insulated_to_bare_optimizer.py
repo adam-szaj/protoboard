@@ -406,3 +406,23 @@ class TestNonMutation:
         )
         out = InsulatedToBareOptimizer().optimize(req, result, ProgressSink())
         assert out.unrouted_nets == ["FOO"]
+
+
+def test_conversion_keeps_existing_foreign_wire_as_obstacle():
+    board, layout, schematic, components, instances, routed = (
+        _two_pin_project_with_insulated_wire()
+    )
+    existing = Wire(
+        id=uuid.uuid4(),
+        path=[Point(2.5, 0.5), Point(2.5, 1.5)],
+        insulated=False,
+        side="bottom",
+    )
+    layout.wires.append(existing)
+    request = _make_request(board, layout, schematic, components, instances)
+    result = AutorouteResult(wires=[routed], unrouted_nets=[], pass_stats=[])
+    optimized = InsulatedToBareOptimizer().optimize(request, result, ProgressSink())
+    assert len(optimized.wires) == 1
+    assert optimized.wires[0].id == routed.id
+    assert optimized.wires[0].insulated
+    assert list(request.layout.to_layout().wires)[1].path == existing.path

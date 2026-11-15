@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import uuid
 
+import pytest
+
 from protoboard.domain.board.board import Board
 from protoboard.domain.board.boxes import BoardGrid, PadAtom, SizePolicy
 from protoboard.domain.board.pads import PadLayers
@@ -263,3 +265,111 @@ class TestNonMutation:
         # The input wires list identity is preserved (no in-place rewrite).
         assert id(result_in.wires) == in_id
         assert [w.id for w in result_in.wires] == in_snapshot
+
+
+@pytest.mark.parametrize("side", ["top", "bottom"])
+@pytest.mark.parametrize("mode", list(SimplifyMode))
+def test_simplify_keeps_existing_wire_as_obstacle(side, mode):
+    from protoboard.domain.layout.wire import Wire, WireCollection
+    from protoboard.services.routing.builtin_optimizers import _build_pad_context
+
+    ground = Wire(
+        id=uuid.uuid4(),
+        path=[Point(0.5, 2.5), Point(1.5, 2.5)],
+        insulated=False,
+        side=side,
+    )
+    routed = Wire(
+        id=uuid.uuid4(),
+        path=[Point(0.5, 4.5), Point(2.5, 4.5), Point(2.5, 0.5), Point(0.5, 0.5)],
+        insulated=False,
+        side="top",
+    )
+    request = RouteRequest.from_session(
+        board=_perfboard(),
+        layout=Layout(wires=WireCollection([ground])),
+        schematic=Schematic(nets={}),
+        components={},
+        instances={},
+        routing_settings=RoutingSettings(),
+    )
+    result = AutorouteResult(wires=[routed], unrouted_nets=[], pass_stats=[])
+    optimized = SimplifyOptimizer(mode=mode).optimize(request, result, ProgressSink())
+    from protoboard.geometry import point_on_segment_interior
+
+    assert not any(
+        (Point(0.5, 2.5) in (a, b) or point_on_segment_interior(Point(0.5, 2.5), a, b))
+        for a, b in zip(optimized.wires[0].path, optimized.wires[0].path[1:])
+    )
+    ctx = _build_pad_context(request, result.wires)
+    pad = ctx.pad_index.pad_at(Point(0.5, 2.5))
+    assert pad is not None
+    assert ground.id in {item.id for item in pad.physically_blocked_on(side)}
+    assert [w.id for w in optimized.wires] == [routed.id]
+
+
+def test_optimizer_context_uses_result_geometry_instead_of_original_wire():
+    from protoboard.domain.layout.wire import Wire, WireCollection
+    from protoboard.services.routing.builtin_optimizers import _build_pad_context
+
+    original = Wire(id=uuid.uuid4(), path=[Point(0.5, 0.5), Point(0.5, 4.5)])
+    replacement = Wire(id=original.id, path=[Point(4.5, 0.5), Point(4.5, 4.5)])
+    request = RouteRequest.from_session(
+        board=_perfboard(),
+        layout=Layout(wires=WireCollection([original])),
+        schematic=Schematic(nets={}),
+        components={},
+        instances={},
+        routing_settings=RoutingSettings(),
+    )
+    ctx = _build_pad_context(request, [replacement])
+    assert ctx.obstacle_wires == []
+    old_pad = ctx.pad_index.pad_at(Point(0.5, 0.5))
+    new_pad = ctx.pad_index.pad_at(Point(4.5, 0.5))
+    assert old_pad is not None and new_pad is not None
+    assert not old_pad.physically_blocked_on(original.side)
+    assert [item.id for item in new_pad.physically_blocked_on(replacement.side)] == [
+        replacement.id
+    ]
+    assert list(request.layout.to_layout().wires)[0].path == original.path
+
+
+def test_existing_same_side_wire_blocks_crossing_between_pads():
+    from protoboard.domain.layout.wire import Wire, WireCollection
+    from protoboard.geometry import segments_cross_strict
+
+    existing = Wire(
+        id=uuid.uuid4(),
+        path=[Point(0.5, 0.5), Point(3.5, 3.5)],
+        insulated=False,
+        side="top",
+    )
+    routed = Wire(
+        id=uuid.uuid4(),
+        path=[
+            Point(0.5, 3.5),
+            Point(0.5, 4.5),
+            Point(4.5, 4.5),
+            Point(4.5, 0.5),
+            Point(3.5, 0.5),
+        ],
+        insulated=False,
+        side="top",
+    )
+    request = RouteRequest.from_session(
+        board=_perfboard(),
+        layout=Layout(wires=WireCollection([existing])),
+        schematic=Schematic(nets={}),
+        components={},
+        instances={},
+        routing_settings=RoutingSettings(),
+    )
+    result = AutorouteResult(wires=[routed], unrouted_nets=[], pass_stats=[])
+    optimized = SimplifyOptimizer(mode=SimplifyMode.CHEBYSHEV).optimize(
+        request, result, ProgressSink()
+    )
+    crosses = any(
+        segments_cross_strict(a, b, existing.path[0], existing.path[-1])
+        for a, b in zip(optimized.wires[0].path, optimized.wires[0].path[1:])
+    )
+    assert not crosses

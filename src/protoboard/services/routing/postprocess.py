@@ -870,6 +870,7 @@ def simplify_wires_generic(
     wire_to_net: dict[uuid.UUID, uuid.UUID | None] | None = None,
     pin_net_map: dict[Point, uuid.UUID] | None = None,
     pad_index: object = None,
+    obstacle_wires: list[Wire] | None = None,
 ) -> list[Wire]:
     """Run generic_simplify_wire over *wires*, propagating each rewrite back
     into the working list so later wires see the shortened versions when
@@ -884,8 +885,11 @@ def simplify_wires_generic(
     detection so a candidate doesn't get blocked by another wire on the same
     electrical net.  *pin_net_map* — pad position → net id for every pinned
     pad, used to reject shortcuts that would run through an alien pin.
+    ``obstacle_wires`` participate in collision checks but are never edited
+    or included in the returned wires.
     """
     cur = list(wires)
+    obstacles = obstacle_wires or []
     # If no explicit wire→net mapping was supplied but we do have a pad-to-net
     # map, derive a best-effort one: a wire's net is the net of the first
     # path point that hits a known pad.
@@ -894,7 +898,7 @@ def simplify_wires_generic(
         net_map = dict(wire_to_net)
     elif pad_to_net:
         net_map = {}
-        for w in cur:
+        for w in [*obstacles, *cur]:
             wnet: uuid.UUID | None = None
             for pt in w.path:
                 if pt in pad_to_net:
@@ -907,7 +911,7 @@ def simplify_wires_generic(
         w = cur[idx]
         new = generic_simplify_wire(
             w,
-            other_wires=cur,
+            other_wires=[*obstacles, *cur],
             pin_positions=pin_positions,
             pad_to_net=pad_to_net,
             mode=mode,
