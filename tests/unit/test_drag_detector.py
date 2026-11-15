@@ -31,6 +31,7 @@ from protoboard.domain.layout.wire import Wire
 from protoboard.domain.schematic.net import Net
 from protoboard.domain.schematic.schematic import PinRef, Schematic
 from protoboard.geometry import Point
+from protoboard.services.drc.engine import check_body_overlap
 from tests.unit._autoroute_invariants import make_sil, sil_families
 
 _TEST_FAMILIES: dict[str, PackageFamily] = {}
@@ -75,7 +76,7 @@ def _rigid_defn(name: str, n: int = 2) -> ComponentDefinition:
 
     pkg = synth_generic_package(SIL(n))
     assert isinstance(pkg, Prism)
-    pkg = dataclasses.replace(pkg, bend_holes=0.0, kind=None)
+    pkg = dataclasses.replace(pkg, bend_holes=0.0, kind=None, lineage=("prism",))
     family_id = f"{name}-package"
     _TEST_FAMILIES[family_id] = PackageFamily(
         family_id=family_id,
@@ -132,6 +133,10 @@ def _snapshot(
         instances=instances,
         components=components,
         schematic=sch,
+        body_overlaps=[
+            (issue.affected_components[0], issue.affected_components[1])
+            for issue in check_body_overlap(layout, components, instances)
+        ],
         wires=list(layout.wires),
     )
 
@@ -316,7 +321,7 @@ class TestSeverity:
         assert decision.severity is DragSeverity.SOFT
         assert wire.id in decision.auto_remove_wire_ids
 
-    def test_soft_on_both_unconnected_pad(self) -> None:
+    def test_body_overlap_is_hard_even_with_unconnected_shared_pads(self) -> None:
         defn = _defn("R", 2)
         inst_a = _inst(defn, "R1")
         inst_b = _inst(defn, "R2")
@@ -334,7 +339,7 @@ class TestSeverity:
         )
         snap = _snapshot([(inst_a, defn, pl_a), (inst_b, defn, pl_b)])
         decision = _detector().classify(snap, {inst_a.id})
-        assert decision.severity is DragSeverity.SOFT
+        assert decision.severity is DragSeverity.HARD
         assert DragReasonCode.SHARED_PAD in _reason_codes(decision)
 
     def test_soft_on_skewed_dragged_wire(self) -> None:

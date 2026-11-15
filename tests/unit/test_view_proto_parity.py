@@ -117,3 +117,26 @@ def test_preview_state_is_only_a_preview_project_context() -> None:
     assert not hasattr(preview, "edit_controller")
     assert not hasattr(preview, "highlight_stack")
     assert not hasattr(preview, "routing_settings")
+
+
+def test_drag_drc_receives_preview_layout(monkeypatch) -> None:
+    from protoboard.controller.editing.drag_commit import classify_drag_commit
+    from protoboard.controller.editing.preview_state import PreviewState
+    from protoboard.services.drc import engine
+
+    live = _headless_session()
+    pose = live.layout.preview_copy()
+    preview = PreviewState(live, pose)
+    checked_layouts = []
+
+    def check_body_overlap(layout, components, instances):
+        checked_layouts.append(layout)
+        assert components is live.components
+        assert instances is live.instances
+        return []
+
+    monkeypatch.setattr(engine, "check_body_overlap", check_body_overlap)
+    classify_drag_commit(preview, set(), frozenset())
+    assert len(checked_layouts) == 1
+    assert checked_layouts[0] is pose
+    assert pose is not live.layout

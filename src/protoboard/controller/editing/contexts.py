@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from protoboard.domain.components.resolution import PlacedComponent
     from protoboard.domain.connectivity.incremental import ConnectivityGraph
     from protoboard.domain.layout.group_tree import GroupTree
+    from protoboard.domain.layout.layout import Layout
     from protoboard.domain.layout.pad_conflict import ConflictScanner
     from protoboard.domain.layout.wire import Wire
     from protoboard.domain.routing_settings import RoutingSettings
@@ -48,6 +49,9 @@ class SpatialQueries(Protocol):
         self, comp_id: uuid.UUID, package_pin_number: int
     ) -> int | None: ...
     def component_bbox(self, comp_id: uuid.UUID) -> Rect | None: ...
+    def body_overlap_pairs(
+        self, layout: Layout
+    ) -> list[tuple[uuid.UUID, uuid.UUID]]: ...
     def cached_plated_through_pads(self) -> set[Point]: ...
 
 
@@ -120,6 +124,10 @@ class EditingContext(
 @runtime_checkable
 class PreviewProjectContext(ProjectModel, Protocol):
     """Project and pose reads used by snap and drag classification."""
+
+    def body_overlap_pairs(
+        self, layout: Layout
+    ) -> list[tuple[uuid.UUID, uuid.UUID]]: ...
 
     def placed_component(self, comp_id: uuid.UUID) -> PlacedComponent | None: ...
     def comp_spatial_index(self) -> dict[tuple[int, int], list[uuid.UUID]]: ...

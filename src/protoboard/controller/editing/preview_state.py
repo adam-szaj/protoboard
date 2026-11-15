@@ -46,6 +46,7 @@ class PreviewState:
     def __init__(self, live: PreviewProjectContext, preview: Layout) -> None:
         self._live = live
         self.layout = preview
+        self.body_overlap_pairs = live.body_overlap_pairs
         self.board = live.board
         self.instances = live.instances
         self.components = live.components

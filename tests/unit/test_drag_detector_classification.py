@@ -34,6 +34,7 @@ from protoboard.domain.layout.wire import KnotRef, Wire
 from protoboard.domain.schematic.net import Net, PinRef
 from protoboard.domain.schematic.schematic import Schematic
 from protoboard.geometry import Point
+from protoboard.services.drc.engine import check_body_overlap
 from tests.unit._autoroute_invariants import make_sil, sil_families
 
 # ---------------------------------------------------------------------------
@@ -111,6 +112,10 @@ def _build_snapshot(
         instances=instances,
         components=components,
         schematic=sch,
+        body_overlaps=[
+            (issue.affected_components[0], issue.affected_components[1])
+            for issue in check_body_overlap(layout, components, instances)
+        ],
         wires=list(layout.wires),
         drag_set_members=drag_set_members,
         wire_net_map=wire_net_map,
@@ -293,6 +298,7 @@ class TestStationaryGroupBucketing:
             instances=snap.instances,
             components=snap.components,
             schematic=snap.schematic,
+            body_overlaps=snap.body_overlaps,
             wires=snap.wires,
             drag_set_members=snap.drag_set_members,
             wire_net_map=snap.wire_net_map,

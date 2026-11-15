@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Tests for classify_drag_commit — the Qt-free drag-commit classifier."""
+"""Tests for classify_drag_commit — the DRC-backed drag-commit classifier."""
 
 from __future__ import annotations
 
@@ -37,6 +37,14 @@ class _SessionStub:
     components: dict[str, ComponentDefinition]
     package_families: dict[str, PackageFamily]
     schematic: Schematic = field(default_factory=lambda: Schematic(nets={}))
+
+    def body_overlap_pairs(self, layout):
+        from protoboard.services.drc.engine import check_body_overlap
+
+        return [
+            (issue.affected_components[0], issue.affected_components[1])
+            for issue in check_body_overlap(layout, self.components, self.instances)
+        ]
 
     def get_pin_position(self, comp_id: uuid.UUID, pin_num: int) -> Point | None:
         pl = self.layout.placements.get(comp_id)
@@ -86,7 +94,7 @@ def _rigid_defn(name: str, n: int = 2) -> ComponentDefinition:
 
     pkg = synth_generic_package(SIL(n))
     assert isinstance(pkg, Prism)
-    pkg = dataclasses.replace(pkg, bend_holes=0.0, kind=None)
+    pkg = dataclasses.replace(pkg, bend_holes=0.0, kind=None, lineage=("prism",))
     family_id = f"{name}-package"
     _TEST_FAMILIES[family_id] = PackageFamily(
         family_id=family_id,
@@ -281,8 +289,8 @@ class TestClassifyDragCommit:
             reason.code for reason in decision.reasons
         }
 
-    def test_soft_on_both_unconnected_pad(self) -> None:
-        # Two components share a pad, neither has a net → BOTH_UNCONNECTED → SOFT.
+    def test_body_overlap_is_hard_even_with_unconnected_shared_pads(self) -> None:
+        # Shared unconnected pins do not exempt overlapping physical bodies.
         defn = _defn("R", 2)
         inst_a = _inst(defn, "R1")
         inst_b = _inst(defn, "R2")
@@ -299,7 +307,7 @@ class TestClassifyDragCommit:
             moved_comp_ids={inst_a.id},
             dragged_wire_ids=frozenset(),
         )
-        assert decision.severity == DragSeverity.SOFT
+        assert decision.severity == DragSeverity.HARD
         assert DragReasonCode.SHARED_PAD in {reason.code for reason in decision.reasons}
 
     def test_soft_on_skewed_dragged_wire(self) -> None:

@@ -10,7 +10,6 @@ from typing import TYPE_CHECKING
 import structlog
 
 from protoboard.domain.components.resolution import (
-    iter_placed_components,
     resolve_placed_component,
 )
 from protoboard.domain.layout.drag_analysis import (
@@ -33,8 +32,6 @@ from protoboard.domain.layout.pad_conflict import (
 )
 from protoboard.domain.layout.pad_strategy import PadStrategy
 from protoboard.domain.layout.placement import (
-    component_bbox,
-    iter_footprint_pin_positions,
     pin_world_position,
     resolve_pin_world_position,
 )
@@ -70,9 +67,9 @@ class DragSnapshot:
     sessions whose ``board`` is not available).
 
     ``placements``/``schematic``/``instances``/``components`` are
-    needed for body-overlap classification (no pad_index fast path
-    exists) and for the legacy fallbacks. All dicts are referenced,
-    not copied — the caller must not mutate the underlying layout
+    needed for pin/wire classification and for the legacy fallbacks.
+    Body collision pairs are supplied by DRC through ``body_overlaps``.
+    All dicts are referenced, not copied — the caller must not mutate the layout
     between :meth:`DragDetector.classify` and consumption of the
     result.
 
@@ -90,6 +87,8 @@ class DragSnapshot:
     instances: dict[uuid.UUID, ComponentInstance]
     components: dict[str, ComponentDefinition]
     schematic: Schematic
+    body_overlaps: list[tuple[uuid.UUID, uuid.UUID]]
+    """Colliding component pairs supplied by DRC for this pose."""
     wires: list[Wire] = field(default_factory=list)
     drag_set_members: frozenset[uuid.UUID] = field(default_factory=frozenset)
     """Component IDs the drag moves atomically.  Empty disables the
@@ -156,6 +155,13 @@ class DragDetector:
         remove_wires: set[uuid.UUID] = set()
         reasons: list[DragReason] = []
 
+        body_overlap_refdes_by_id: dict[uuid.UUID, str] = {}
+        for a, b in snapshot.body_overlaps:
+            if a in moved_comp_ids and b not in moved_comp_ids:
+                body_overlap_refdes_by_id.setdefault(a, snapshot.instances[b].refdes)
+            if b in moved_comp_ids and a not in moved_comp_ids:
+                body_overlap_refdes_by_id.setdefault(b, snapshot.instances[a].refdes)
+
         for cid in moved_comp_ids:
             component = resolve_placed_component(
                 cid,
@@ -170,14 +176,7 @@ class DragDetector:
             defn = component.definition
 
             # --- Body-on-body overlap (no strategy involvement) ---
-            body_overlap_refdes = self._detect_body_overlap(
-                snapshot=snapshot,
-                cid=cid,
-                pl=pl,
-                defn=defn,
-                inst=inst,
-                moved_comp_ids=moved_comp_ids,
-            )
+            body_overlap_refdes = body_overlap_refdes_by_id.get(cid)
             if body_overlap_refdes is not None:
                 hard_pads.append(pin_world_position(inst.resolved_footprint(), pl, 1))
                 reasons.append(
@@ -485,61 +484,8 @@ class DragDetector:
         return pads
 
     # ------------------------------------------------------------------
-    # Internals — body overlap + strategy-driven wire check
+    # Internals — strategy-driven wire check
     # ------------------------------------------------------------------
-
-    def _detect_body_overlap(
-        self,
-        *,
-        snapshot: DragSnapshot,
-        cid: uuid.UUID,
-        pl: ComponentPlacement,
-        defn: ComponentDefinition,
-        inst: ComponentInstance,
-        moved_comp_ids: set[uuid.UUID],
-    ) -> str | None:
-        """Return the refdes of the first non-moved component whose bbox
-        overlaps *pl*'s without any pin coincidence, else None.
-        """
-        incoming_fp = inst.resolved_footprint()
-        incoming_bbox = component_bbox(
-            incoming_fp,
-            pl,
-            defn.component_class,
-        )
-        _eps = 1e-4
-        for other in iter_placed_components(
-            snapshot.placements,
-            snapshot.instances,
-            snapshot.components,
-        ):
-            other_id = other.placement.component_id
-            if other_id == cid or other_id in moved_comp_ids:
-                continue
-            other_fp = other.instance.resolved_footprint()
-            other_bbox = component_bbox(
-                other_fp,
-                other.placement,
-                other.definition.component_class,
-            )
-            if not incoming_bbox.intersects(other_bbox):
-                continue
-            has_pin_overlap = False
-            for _in_pin, in_pos in iter_footprint_pin_positions(incoming_fp, pl):
-                for _ot_pin, ot_pos in iter_footprint_pin_positions(
-                    other_fp, other.placement
-                ):
-                    if (
-                        abs(in_pos.x - ot_pos.x) < _eps
-                        and abs(in_pos.y - ot_pos.y) < _eps
-                    ):
-                        has_pin_overlap = True
-                        break
-                if has_pin_overlap:
-                    break
-            if not has_pin_overlap:
-                return other.instance.refdes
-        return None
 
     def _wire_conflicts_via_strategy(
         self,

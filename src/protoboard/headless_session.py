@@ -466,6 +466,15 @@ class HeadlessSession:
         """
         return GroupTree(self._layout.groups)
 
+    def body_overlap_pairs(self, layout: Layout) -> list[tuple[uuid.UUID, uuid.UUID]]:
+        """Ask DRC for body/pin collision pairs in the supplied pose."""
+        from protoboard.services.drc.engine import check_body_overlap
+
+        return [
+            (issue.affected_components[0], issue.affected_components[1])
+            for issue in check_body_overlap(layout, self.components, self.instances)
+        ]
+
     def conflict_scanner(self, *, pad_index: PadIndex | None = None) -> ConflictScanner:
         """A :class:`ConflictScanner` over this session's live layout context.
 

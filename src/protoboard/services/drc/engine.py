@@ -186,7 +186,7 @@ class DRCEngine:
         issues += _check_overlap(layout, components, instances, axis_labels)
         if _cancelled():
             return issues
-        issues += _check_body_overlap(layout, components, instances, axis_labels)
+        issues += check_body_overlap(layout, components, instances, axis_labels)
         if _cancelled():
             return issues
         issues += _check_short(
@@ -348,7 +348,7 @@ def _check_overlap(
     return issues
 
 
-def _check_body_overlap(
+def check_body_overlap(
     layout: Layout,
     components: dict[str, ComponentDefinition],
     instances: dict[uuid.UUID, ComponentInstance],

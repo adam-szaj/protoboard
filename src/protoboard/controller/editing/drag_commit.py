@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Qt-free drag-commit classifier.
+"""Drag-commit classifier using DRC body collision results.
 
 :func:`classify_drag_commit` inspects the current (post-drag) layout state and
 returns a :class:`DragAnalysis` describing how the floating-overlay UX in
@@ -82,6 +82,7 @@ def classify_drag_commit(
         instances=session.instances,
         components=session.components,
         schematic=session.schematic,
+        body_overlaps=session.body_overlap_pairs(session.layout),
         wires=list(session.layout.wires),
         drag_set_members=drag_set,
         wire_net_map=wire_net_map,

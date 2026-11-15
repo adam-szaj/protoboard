@@ -22,7 +22,14 @@ and [archive/drag-pipeline-refactor-plan.md](archive/drag-pipeline-refactor-plan
 - **`DragSnapshot`** — immutable view of "what the layout looks like right
   now" for conflict detection. Contains `pad_index` (already current via
   incremental mutation during the drag), `placements`, `schematic`,
-  `instances`, `components`.
+  `instances`, `components`, and `body_overlaps`. Body collision pairs come
+  from `services/drc/engine.check_body_overlap` via the session's
+  `body_overlap_pairs(layout)` query. DRC uses raster candidates followed by
+  rendered vector silhouettes and side-aware body/pin checks; drag has no
+  separate bounding-box collision rule. Armed transforms pass their preview
+  layout to the same query, leaving the live layout unchanged. Contacts between
+  members of one moving set and contacts among stationary components do not
+  block translation of that set.
 - **`PadStrategy`** (`services/pad_strategy.py`) — pluggable rule set.
   `DRCEnforcingStrategy` is the default during a drag (rule 6 strict — no
   wire over any pin pad; rule 8 — the `can_place_pin` net gate).

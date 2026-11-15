@@ -226,6 +226,7 @@ class TestDragDetectorLockPromotion:
             instances={inst_g.id: inst_g, inst_drag.id: inst_drag},
             components={"R": defn},
             schematic=sch,
+            body_overlaps=[],
             wires=list(layout.wires),
             drag_set_members=frozenset({inst_drag.id}),
             wire_net_map={wire.id: net.id},

@@ -8,7 +8,7 @@ from protoboard.domain.components.instance import ComponentInstance
 from protoboard.domain.layout.layout import Layout
 from protoboard.domain.layout.placement import ComponentPlacement, PlacementCollection
 from protoboard.geometry import Point, Vector
-from protoboard.services.drc.engine import _check_body_overlap
+from protoboard.services.drc.engine import check_body_overlap
 from protoboard.services.library.loader import load_full_package_catalogue, load_library
 
 
@@ -54,7 +54,7 @@ def test_separated_axial_bodies_sharing_terminal_do_not_overlap(
     for placement in layout.placements.values():
         placement.position = transform.apply(placement.position)
         placement.rotation = rotation
-    assert _check_body_overlap(layout, definitions, instances) == []
+    assert check_body_overlap(layout, definitions, instances) == []
 
 
 def test_adjacent_smd_bodies_sharing_pad_do_not_overlap(library):
@@ -62,7 +62,7 @@ def test_adjacent_smd_bodies_sharing_pad_do_not_overlap(library):
         library, "R", "chip-smd/imperial/0805", Point(3.5, 3.5), Point(4.5, 3.5)
     )
     # Terminal sharing is checked separately by OVERLAP, not as body overlap.
-    assert _check_body_overlap(layout, definitions, instances) == []
+    assert check_body_overlap(layout, definitions, instances) == []
 
 
 def test_diagonal_smd_body_uses_actual_pad_axis(library):
@@ -74,7 +74,7 @@ def test_diagonal_smd_body_uses_actual_pad_axis(library):
         Point(4.5, 3.5),
         offsets={2: Vector(0, 1)},
     )
-    assert _check_body_overlap(layout, definitions, instances) == []
+    assert check_body_overlap(layout, definitions, instances) == []
 
 
 def test_real_body_overlap_is_still_reported(library):
@@ -85,7 +85,7 @@ def test_real_body_overlap_is_still_reported(library):
         Point(3.5, 3.5),
         Point(5.5, 3.5),
     )
-    issues = _check_body_overlap(layout, definitions, instances)
+    issues = check_body_overlap(layout, definitions, instances)
     assert len(issues) == 1
     assert "bodies overlap" in issues[0].message
 
@@ -98,7 +98,7 @@ def test_discs_with_overlapping_bounding_boxes_but_separate_bodies(library):
         Point(3.5, 3.5),
         Point(6.5, 5.5),
     )
-    assert _check_body_overlap(layout, definitions, instances) == []
+    assert check_body_overlap(layout, definitions, instances) == []
 
 
 def test_displaced_smd_body_collision_outside_default_mask_is_detected(library):
@@ -110,7 +110,7 @@ def test_displaced_smd_body_collision_outside_default_mask_is_detected(library):
         Point(3.5, 4.5),
         offsets={2: Vector(0, 2)},
     )
-    assert len(_check_body_overlap(layout, definitions, instances)) == 1
+    assert len(check_body_overlap(layout, definitions, instances)) == 1
 
 
 def test_opposite_sides_do_not_create_body_collision(library):
@@ -122,7 +122,7 @@ def test_opposite_sides_do_not_create_body_collision(library):
         Point(3.5, 4.5),
     )
     list(layout.placements.values())[1].side = "bottom"
-    assert _check_body_overlap(layout, definitions, instances) == []
+    assert check_body_overlap(layout, definitions, instances) == []
 
 
 @pytest.mark.parametrize("blocks", [False, True])
@@ -147,7 +147,7 @@ def test_leads_are_ignored_but_pin_inside_blocking_body_is_detected(library, blo
             }
         )
     )
-    issues = _check_body_overlap(
+    issues = check_body_overlap(
         layout, {"C_POL": capacitor, "1N4148": diode}, {c.id: c, d.id: d}
     )
     assert len(issues) == int(blocks)
@@ -161,7 +161,7 @@ def test_body_check_can_run_without_application_in_worker_thread(library):
     )
     with ThreadPoolExecutor(max_workers=1) as worker:
         issues = worker.submit(
-            _check_body_overlap, layout, definitions, instances
+            check_body_overlap, layout, definitions, instances
         ).result(timeout=10)
     assert len(issues) == 1
 
@@ -182,7 +182,7 @@ def test_renderer_plugin_extension_participates_in_both_collision_stages(
     layout, definitions, instances = _pair(
         library, "R", "chip-smd/imperial/0805", Point(3.5, 3.5), Point(3.5, 5.5)
     )
-    assert len(_check_body_overlap(layout, definitions, instances)) == 1
+    assert len(check_body_overlap(layout, definitions, instances)) == 1
 
 
 def test_collision_geometry_does_not_create_value_labels(library, monkeypatch):
@@ -195,7 +195,7 @@ def test_collision_geometry_does_not_create_value_labels(library, monkeypatch):
     layout, definitions, instances = _pair(
         library, "R", "chip-smd/imperial/0805", Point(3.5, 3.5), Point(3.5, 3.5)
     )
-    assert len(_check_body_overlap(layout, definitions, instances)) == 1
+    assert len(check_body_overlap(layout, definitions, instances)) == 1
 
 
 def test_vector_adapter_ignores_pens_and_unfilled_leads():
@@ -243,7 +243,7 @@ def test_symetric_supply_c3_c9_overlap_is_preserved(library):
             }
         )
     )
-    issues = _check_body_overlap(
+    issues = check_body_overlap(
         layout, {"C_POL": capacitor, "C": chip}, {c3.id: c3, c9.id: c9}
     )
     assert len(issues) == 1
@@ -255,7 +255,7 @@ def test_opposite_side_rigid_pins_in_same_hole_are_still_reported(library):
         library, "LM358", "LM358-package/std", Point(3.5, 3.5), Point(3.5, 3.5)
     )
     list(layout.placements.values())[1].side = "bottom"
-    issues = _check_body_overlap(layout, definitions, instances)
+    issues = check_body_overlap(layout, definitions, instances)
     assert len(issues) == 1
     assert "pins collide" in issues[0].message
 
@@ -274,3 +274,72 @@ def test_vector_adapter_preserves_group_and_child_transforms():
     group.setPos(5, 3)
     bounds = filled_body_path([group]).boundingRect()
     assert (bounds.x(), bounds.y(), bounds.width(), bounds.height()) == (7, 3, 1, 1)
+
+
+@pytest.mark.parametrize(
+    "name,variant,first,second,side,expected",
+    [
+        ("C_POL", "c-tht/radial-electrolytic/8", (3.5, 3.5), (6.5, 5.5), "top", False),
+        ("C_POL", "c-tht/radial-electrolytic/8", (3.5, 3.5), (5.5, 3.5), "top", True),
+        (
+            "C_POL",
+            "c-tht/radial-electrolytic/8",
+            (3.5, 3.5),
+            (3.5, 4.5),
+            "bottom",
+            False,
+        ),
+        ("R", "chip-smd/imperial/0805", (3.5, 3.5), (3.5, 4.5), "top", True),
+        ("LM358", "LM358-package/std", (3.5, 3.5), (3.5, 3.5), "bottom", True),
+        ("1N4148", "d-tht/DO/35", (8.5, 8.5), (10.5, 8.5), "top", False),
+    ],
+)
+def test_drag_body_collisions_agree_with_drc(
+    library, name, variant, first, second, side, expected
+):
+    from types import SimpleNamespace
+
+    from protoboard.controller.editing.drag_commit import classify_drag_commit
+    from protoboard.domain.layout.drag_analysis import DragReasonCode
+    from protoboard.domain.schematic.schematic import Schematic
+
+    layout, definitions, instances = _pair(
+        library, name, variant, Point(*first), Point(*second)
+    )
+    placements = list(layout.placements.values())
+    placements[1].side = side
+    if name == "R":
+        placements[0].pin_offsets = {2: Vector(0, 2)}
+    session = SimpleNamespace(
+        layout=layout,
+        components=definitions,
+        instances=instances,
+        schematic=Schematic(nets={}),
+        body_overlap_pairs=lambda pose: [
+            (issue.affected_components[0], issue.affected_components[1])
+            for issue in check_body_overlap(pose, definitions, instances)
+        ],
+    )
+    drc = check_body_overlap(layout, definitions, instances)
+    assert bool(drc) == expected
+    for moved in ({placements[0].component_id}, {placements[1].component_id}):
+        analysis = classify_drag_commit(session, moved, frozenset())
+        assert (
+            any(r.code == DragReasonCode.BODY_OVERLAP for r in analysis.reasons)
+            == expected
+        )
+
+    # Rigid translation preserves existing contacts inside a moving group.
+    analysis = classify_drag_commit(session, set(instances), frozenset())
+    assert not any(r.code == DragReasonCode.BODY_OVERLAP for r in analysis.reasons)
+
+    # Existing collisions among stationary components must not block another move.
+    third = ComponentInstance.new(name, "X3", "", package_variant=variant).bind(
+        definitions[name], library.package_families
+    )
+    instances[third.id] = third
+    layout.placements[third.id] = ComponentPlacement(
+        third.id, Point(30.5, 30.5), 0, "top"
+    )
+    analysis = classify_drag_commit(session, {third.id}, frozenset())
+    assert not any(r.code == DragReasonCode.BODY_OVERLAP for r in analysis.reasons)
