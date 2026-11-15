@@ -11,6 +11,10 @@ The original SVG artwork is licensed under the project's MIT license.
 - `src/protoboard/gui/actions.py`: `_ACTION_ICONS` assigns artwork to symbolic
   action identifiers. Every default toolbar action has an icon. Existing
   labels, tooltips, shortcuts and toolbar arrangements remain available.
+- Toolbar buttons with an icon display only that icon; buttons without one
+  display text. Menus retain both icons and labels. Tooltips include the current
+  shortcut and update when its binding changes.
+- [Actions without icons](icons-missing.md) lists the remaining registry entries.
 - `src/protoboard/gui/icons.py`: loads bundled artwork. The SVG's `#202428`
   stroke is replaced with the current Qt button-text colour when painting;
   disabled and selected icons use their corresponding palette colours.

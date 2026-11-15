@@ -17,8 +17,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 import pytest
-from PySide6.QtGui import QAction
-from PySide6.QtWidgets import QMainWindow, QMenu
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QAction, QKeySequence
+from PySide6.QtWidgets import QMainWindow, QMenu, QStyleOptionToolButton, QToolButton
 from pytestqt.qtbot import QtBot
 
 from protoboard.errors import ActionRegistrationError
@@ -146,6 +147,51 @@ class TestResolveSlot:
 
 
 class TestBuildActions:
+    def test_toolbar_hides_text_only_when_icon_present(
+        self, main_window: QMainWindow, kb_empty: KB.KeyBindings
+    ) -> None:
+        specs = (
+            ActionSpec("save", "&Save", "_save", ("File",), icon="pb-save"),
+            ActionSpec("other", "Other", "_save", ("File",)),
+        )
+        reg = build_actions(
+            main_window,
+            specs,
+            kb_empty,
+            slot_owners={"mw": _MwStub()},
+            toolbar_layout={"tools": ["save", "other"]},
+        )
+        for action_id, expected in (
+            ("save", Qt.ToolButtonStyle.ToolButtonIconOnly),
+            ("other", Qt.ToolButtonStyle.ToolButtonTextOnly),
+        ):
+            button = reg.toolbars["tools"].widgetForAction(reg.actions[action_id])
+            assert isinstance(button, QToolButton)
+            option = QStyleOptionToolButton()
+            button.initStyleOption(option)
+            assert option.toolButtonStyle == expected
+        menu_action = reg.menus[("File",)].actions()[0]
+        assert menu_action.text() == "&Save"
+        assert not menu_action.icon().isNull()
+
+    @pytest.mark.parametrize("description", [None, "Save the current project"])
+    def test_tooltip_tracks_current_shortcut(
+        self, main_window: QMainWindow, description: str | None
+    ) -> None:
+        reg = build_actions(
+            main_window,
+            [ActionSpec("save", "&Save", "_save", None, tooltip=description)],
+            KB.KeyBindings(_bindings={"save": "Alt+S"}),
+            slot_owners={"mw": _MwStub()},
+        )
+        action = reg.actions["save"]
+        text = description or "Save"
+        assert action.toolTip() == f"{text} (Alt+S)"
+        action.setShortcut(QKeySequence("Ctrl+Shift+S"))
+        assert action.toolTip() == f"{text} (Ctrl+Shift+S)"
+        action.setShortcut(QKeySequence())
+        assert action.toolTip() == text
+
     def test_creates_qactions_and_handlers(
         self,
         main_window: QMainWindow,

@@ -37,7 +37,7 @@ from PySide6.QtWidgets import QMainWindow, QMenu, QMenuBar, QToolBar
 
 from protoboard.errors import ActionRegistrationError
 from protoboard.gui import keybindings as KB
-from protoboard.gui.actions import ActionSpec, MenuPath, ToolbarGroup
+from protoboard.gui.actions import ActionSpec, MenuPath, ToolbarGroup, strip_mnemonic
 from protoboard.gui.icons import load_icon
 
 # ---------------------------------------------------------------------------
@@ -160,13 +160,18 @@ def build_actions(
         action = QAction(spec.label, main_window)
         action.setCheckable(spec.checkable)
         action.setEnabled(spec.enabled)
-        if spec.tooltip is not None:
-            action.setToolTip(spec.tooltip)
         if spec.icon is not None:
             action.setIcon(load_icon(spec.icon))
         shortcut_str = keybindings.get(spec.id)
         if shortcut_str:
             action.setShortcut(QKeySequence(shortcut_str))
+        description = (
+            spec.tooltip if spec.tooltip is not None else strip_mnemonic(spec.label)
+        )
+        _update_action_tooltip(action, description)
+        action.changed.connect(
+            functools.partial(_update_action_tooltip, action, description)
+        )
 
         action.triggered.connect(lambda _checked=False, cb=slot: cb())
         main_window.addAction(action)
@@ -197,6 +202,14 @@ def build_actions(
 # ---------------------------------------------------------------------------
 # Internal helpers
 # ---------------------------------------------------------------------------
+
+
+def _update_action_tooltip(action: QAction, description: str) -> None:
+    """Keep the shortcut hint current, including edits made in Preferences."""
+    shortcut = action.shortcut().toString(QKeySequence.SequenceFormat.NativeText)
+    tooltip = f"{description} ({shortcut})" if shortcut else description
+    if action.toolTip() != tooltip:
+        action.setToolTip(tooltip)
 
 
 def _ensure_menu(
@@ -254,7 +267,7 @@ def ensure_toolbar(
     toolbar.setObjectName(f"tb_{group}")
     toolbar.setMovable(True)
     toolbar.setFloatable(True)
-    toolbar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+    toolbar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
     registry.toolbars[group] = toolbar
     return toolbar
 
