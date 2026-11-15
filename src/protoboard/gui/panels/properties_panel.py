@@ -80,6 +80,7 @@ class PropertiesPanel(QWidget):
     # DRCIssue or None (None = the user clicked away or no issue selected).
     # MainWindow translates this into HighlightStack pushes + viewport centring.
     drc_issue_clicked = Signal(object)
+    board_focus_requested = Signal()  # user navigation, not background DRC refresh
 
     @traced()
     def __init__(self, parent: object = None) -> None:
@@ -351,9 +352,7 @@ class PropertiesPanel(QWidget):
         # Refreshing the list invalidates any previously selected row;
         # tell the listener to clear its highlight so we don't leave a
         # stale entry on the HighlightStack.
-        if self._active_drc_row >= 0:
-            self.drc_issue_clicked.emit(None)
-            self._active_drc_row = -1
+        self.clear_drc_highlight()
         self._drc_list.clear()
         if not issues:
             item = QListWidgetItem("✓ No issues")
@@ -369,6 +368,14 @@ class PropertiesPanel(QWidget):
             item.setData(Qt.ItemDataRole.UserRole, issue)
             self._drc_list.addItem(item)
 
+    def clear_drc_highlight(self) -> None:
+        """End DRC inspection and make the same row selectable again."""
+        if self._active_drc_row < 0:
+            return
+        self._active_drc_row = -1
+        self._drc_list.clearSelection()
+        self.drc_issue_clicked.emit(None)
+
     @traced()
     def _on_drc_item_clicked(self, item: QListWidgetItem) -> None:
         """Toggle highlight for the clicked DRC issue.
@@ -382,12 +389,11 @@ class PropertiesPanel(QWidget):
             return  # the "✓ No issues" sentinel item
         clicked_row = self._drc_list.row(item)
         if clicked_row == self._active_drc_row:
-            self._active_drc_row = -1
-            self._drc_list.clearSelection()
-            self.drc_issue_clicked.emit(None)
+            self.clear_drc_highlight()
         else:
             self._active_drc_row = clicked_row
             self.drc_issue_clicked.emit(issue)
+        self.board_focus_requested.emit()
 
     # ------------------------------------------------------------------
     # Pin offsets section

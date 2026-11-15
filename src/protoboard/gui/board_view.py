@@ -95,6 +95,7 @@ class BoardView(QGraphicsView):
     controller_state_changed = Signal(str)  # interaction state tag
     cursor_moved = Signal(float, float)  # raster x, y of cursor
     escape_tool = Signal()  # right-click or Esc — return to Select
+    interaction_started = Signal()  # resume canvas work after panel inspection
 
     # Composed services (assigned in __init__; declared so the type is
     # explicit now that the QtABCMeta base carrying the declarations is gone).
@@ -799,6 +800,9 @@ class BoardView(QGraphicsView):
         self.tools.handle_double_click(event)
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
+        self.setFocus(Qt.FocusReason.MouseFocusReason)
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.interaction_started.emit()
         _t0 = time.monotonic() if _CLICK_PROFILE else 0.0
         try:
             if not self.tools.handle_mouse_press(event):
@@ -890,6 +894,8 @@ class BoardView(QGraphicsView):
         return super().event(event)
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
+        if self.keymap.matches(event.key(), event.modifiers(), "global.action.cancel"):
+            self.interaction_started.emit()
         self.tools.handle_key_press(event)
 
     @override

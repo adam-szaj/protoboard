@@ -37,6 +37,14 @@ class DRCIssue:
 | `WIRE_PIN_OFF_PLATED_THROUGH` | error | A `WirePinKnot` sits on a non-plated-through pad. |
 | `HALF_ORPHAN_WIRE` | warning | A wire endpoint is a free `JointKnot` (no pin, no mate, no `WirePinKnot`) — the wire has no deliberate terminal. Rule 9 from [pad-pin-wire-junction-semantics.md](pad-pin-wire-junction-semantics.md). |
 
+## Inspecting issues
+
+Clicking an issue highlights its affected objects, centres the board and returns
+keyboard focus to the board. A primary click on the board or the `cancel` action
+ends this inspection; panning and zooming keep the issue highlighted. Clicking
+the same issue again toggles it off. Background DRC refreshes clear stale issue
+highlights without taking keyboard focus from an edited field.
+
 ## Body collisions
 
 Body checks have two stages. A conservative raster mask of each rendered

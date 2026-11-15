@@ -367,6 +367,10 @@ class MainWindow(QMainWindow):
         )
         self._props_panel.appearance_changed.connect(self._on_appearance_changed)
         self._props_panel.drc_issue_clicked.connect(self._on_drc_issue_clicked)
+        self._props_panel.board_focus_requested.connect(self._board_view.setFocus)
+        self._board_view.interaction_started.connect(
+            self._props_panel.clear_drc_highlight
+        )
 
         self._groups_panel.group_disbanded.connect(lambda _: self._board_view.refresh())
         self._groups_panel.group_disbanded.connect(lambda _: self._update_undo_redo())
