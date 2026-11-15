@@ -6,7 +6,9 @@ from __future__ import annotations
 import uuid
 
 import pytest
+from PySide6.QtCore import QSize
 from PySide6.QtGui import QAction
+from PySide6.QtWidgets import QToolBar
 from pytestqt.qtbot import QtBot
 
 from protoboard.controller.app_settings import AppSettings
@@ -31,6 +33,18 @@ def _action(window: MainWindow, label: str) -> QAction:
         if action.text().replace("&", "").startswith(label):
             return action
     raise AssertionError(f"no public QAction labelled {label!r}")
+
+
+def test_toolbar_icon_size_at_start_and_after_preferences(session, qtbot) -> None:
+    settings = AppSettings(toolbar_icon_size=40)
+    window = MainWindow(session, settings)
+    qtbot.addWidget(window)
+    assert all(tb.iconSize() == QSize(40, 40) for tb in window.findChildren(QToolBar))
+    settings.toolbar_icon_size = 48
+    window._on_paths_applied(settings)
+    assert all(tb.iconSize() == QSize(48, 48) for tb in window.findChildren(QToolBar))
+    later = window.addToolBar("Later")
+    assert later.iconSize() == QSize(48, 48)
 
 
 def test_undo_and_redo_actions_change_session_state(

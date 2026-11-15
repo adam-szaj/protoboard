@@ -52,6 +52,22 @@ class TestRoundTrip:
         assert load_app_settings().show_selection_bbox is False
 
 
+class TestToolbarIconSize:
+    def test_roundtrip(self) -> None:
+        assert AppSettings().toolbar_icon_size == 24
+        save_app_settings(AppSettings(toolbar_icon_size=40))
+        assert load_app_settings().toolbar_icon_size == 40
+
+    @pytest.mark.parametrize(
+        "raw, expected", [(8, 16), (128, 64), (32, 32), ("big", 24), (True, 24)]
+    )
+    def test_loaded_size_is_valid(self, _isolate_settings_file, raw, expected):
+        from ruamel.yaml import YAML
+
+        YAML().dump({"render": {"toolbar_icon_size": raw}}, _isolate_settings_file)
+        assert load_app_settings().toolbar_icon_size == expected
+
+
 class TestWireDefaults:
     def test_roundtrip(self) -> None:
         save_app_settings(

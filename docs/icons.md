@@ -15,6 +15,11 @@ The original SVG artwork is licensed under the project's MIT license.
   display text. Menus retain both icons and labels. Tooltips include the current
   shortcut and update when its binding changes.
 - [Actions without icons](icons-missing.md) lists the remaining registry entries.
+- `Preferences → Paths → Rendering → Toolbar icon size` sets the toolbar size
+  from 16 to 64 logical pixels (default 24). Apply updates existing toolbars
+  immediately, and newly created toolbars inherit the same size. The value is
+  saved as `render.toolbar_icon_size` in `app_settings.yaml`. Menu icons retain
+  their system size.
 - `src/protoboard/gui/icons.py`: loads bundled artwork. The SVG's `#202428`
   stroke is replaced with the current Qt button-text colour when painting;
   disabled and selected icons use their corresponding palette colours.

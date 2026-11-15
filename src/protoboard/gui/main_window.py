@@ -16,7 +16,7 @@ if TYPE_CHECKING:
     from protoboard.domain.components.definition import ComponentDefinition
     from protoboard.domain.layout.group import ComponentGroup
 
-from PySide6.QtCore import QFileSystemWatcher, Qt, Signal
+from PySide6.QtCore import QFileSystemWatcher, QSize, Qt, Signal
 from PySide6.QtGui import (
     QAction,
     QActionGroup,
@@ -152,6 +152,12 @@ class MainWindow(QMainWindow):
         super().__init__()
         self._session = session
         self._app_settings = app_settings if app_settings is not None else AppSettings()
+        self.setIconSize(
+            QSize(
+                self._app_settings.toolbar_icon_size,
+                self._app_settings.toolbar_icon_size,
+            )
+        )
         self._closing_to_welcome = False
         self._keybindings = KB.KeyBindings.load()
         self._watched_net_path: Path | None = None
@@ -2767,6 +2773,7 @@ class MainWindow(QMainWindow):
         if not isinstance(settings, AppSettings):
             return
         self._app_settings = settings
+        self.setIconSize(QSize(settings.toolbar_icon_size, settings.toolbar_icon_size))
         extra_dirs = [d for d in settings.component_library_dirs if d.exists()]
         library_dirs = (
             [BUILTIN_LIBRARY_DIR] if BUILTIN_LIBRARY_DIR.exists() else []

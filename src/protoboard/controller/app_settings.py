@@ -52,6 +52,8 @@ class AppSettings:
     # off to claw back paint time on very large boards or weak GPUs at
     # the cost of jagged pad / wire edges.
     antialiasing: bool = True
+    # Toolbar icon size in logical pixels (Qt handles display scaling).
+    toolbar_icon_size: int = 24
     # Draw a thin dashed bounding box around each selected component (in
     # addition to the bright body outline).  On by default; turn off to keep
     # only the body outline.
@@ -124,6 +126,9 @@ def load_app_settings() -> AppSettings:
                     setattr(s, attr, max(0, min(2000, int(raw))))
         render = data.get("render")
         if isinstance(render, dict):
+            icon_size = render.get("toolbar_icon_size")
+            if type(icon_size) is int:
+                s.toolbar_icon_size = max(16, min(64, icon_size))
             aa = render.get("antialiasing")
             if isinstance(aa, bool):
                 s.antialiasing = aa
@@ -204,6 +209,7 @@ def save_app_settings(settings: AppSettings) -> None:
             "zoom_refresh_ms": settings.zoom_refresh_ms,
         }
         data["render"] = {
+            "toolbar_icon_size": settings.toolbar_icon_size,
             "antialiasing": settings.antialiasing,
             "show_selection_bbox": settings.show_selection_bbox,
             "ratsnest_mode": settings.ratsnest_mode,

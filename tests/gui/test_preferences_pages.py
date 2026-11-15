@@ -10,7 +10,23 @@ from protoboard.controller.app_settings import AppSettings
 from protoboard.controller.view_options.theme import Theme
 from protoboard.domain.routing_settings import RoutingSettings
 from protoboard.gui.dialogs import preferences_dialog
-from protoboard.gui.dialogs.preferences_dialog import _ColorsPage, _RoutingPage
+from protoboard.gui.dialogs.preferences_dialog import (
+    _ColorsPage,
+    _PathsPage,
+    _RoutingPage,
+)
+
+
+def test_toolbar_icon_size_apply_persists(qtbot, tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(app_settings_mod, "_CONFIG_PATH", tmp_path / "settings.yaml")
+    settings = AppSettings(toolbar_icon_size=32)
+    page = _PathsPage(settings)
+    qtbot.addWidget(page)
+    assert page._toolbar_icon_size.value() == 32
+    page._toolbar_icon_size.setValue(48)
+    page.apply()
+    assert settings.toolbar_icon_size == 48
+    assert app_settings_mod.load_app_settings().toolbar_icon_size == 48
 
 
 def test_routing_apply_preserves_settings_owned_by_autoroute(qtbot, session) -> None:

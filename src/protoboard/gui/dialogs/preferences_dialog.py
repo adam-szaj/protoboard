@@ -990,6 +990,17 @@ class _PathsPage(QWidget):
         # of jagged pad / wire edges.
         render_grp = QGroupBox("Rendering")
         render_layout = QVBoxLayout(render_grp)
+        self._toolbar_icon_size = QSpinBox()
+        self._toolbar_icon_size.setRange(16, 64)
+        self._toolbar_icon_size.setSingleStep(4)
+        self._toolbar_icon_size.setSuffix(" px")
+        self._toolbar_icon_size.setToolTip(
+            "Toolbar icon width and height. Default 24 px. Apply without restarting."
+        )
+        self._toolbar_icon_size.setValue(settings.toolbar_icon_size)
+        icon_form = QFormLayout()
+        icon_form.addRow("Toolbar icon size", self._toolbar_icon_size)
+        render_layout.addLayout(icon_form)
         self._antialiasing_cb = QCheckBox("Anti-aliasing (smooth edges)")
         self._antialiasing_cb.setChecked(settings.antialiasing)
         self._antialiasing_cb.setToolTip(
@@ -1051,6 +1062,7 @@ class _PathsPage(QWidget):
         self._settings.rubber_band_throttle_ms = self._rubber_ms.value()
         self._settings.zoom_refresh_ms = self._zoom_ms.value()
         self._settings.antialiasing = self._antialiasing_cb.isChecked()
+        self._settings.toolbar_icon_size = self._toolbar_icon_size.value()
         self._settings.show_selection_bbox = self._selection_bbox_cb.isChecked()
         self._settings.ratsnest_mode = (
             "closest" if self._ratsnest_closest_rb.isChecked() else "full"
