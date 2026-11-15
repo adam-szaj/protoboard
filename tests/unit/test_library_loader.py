@@ -438,7 +438,7 @@ class TestFootprintsList:
         lib = load_library([tmp_path])
         defn = lib.get("U_DIP14")
         assert defn.default_footprint(_families(lib)).pin_count() == 14
-        assert len(defn.package_options) == 2
+        assert len(defn.package_options) == 4
         assert defn.package_options[0].name == "DIP-14"
         assert defn.package_options[1].ref in {
             f"{family_id}/{family.variants[0].variant_id}"

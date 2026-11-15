@@ -4,17 +4,20 @@
 These replace the old ``_KIND_SILHOUETTE`` table in ``prism_silhouette.py``:
 each procedural package ``kind`` (see ``domain/components/package/kind.py``)
 registers a renderer whose ``_silhouette`` returns the *declared* look, so a
-``dip_switch`` stays plain even though its two pin columns would column-guess
-a DIP notch.  A kind with no registered renderer falls back to the base
+``dip_switch`` draws a slider bank instead of a DIP notch. A kind with no
+registered renderer falls back to the base
 :class:`~protoboard.services.rendering.packages.prism.PrismRenderer` (the column
 guess) — rendering never blocks on an unknown kind.
 """
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from PySide6.QtGui import QTransform
 from PySide6.QtWidgets import QGraphicsItem
 
+from protoboard.domain.components.package.generators.dip import dip_body_dims_mm
 from protoboard.domain.components.package.shapes import (
     Prism as _PkgPrism,
 )
@@ -22,7 +25,7 @@ from protoboard.domain.components.package.shapes import (
     local_size_holes_or_none,
 )
 from protoboard.domain.components.value_text import body_print_text
-from protoboard.geometry import Point
+from protoboard.geometry import Point, Size3D
 from protoboard.services.rendering.packages.base import register_renderer
 from protoboard.services.rendering.packages.body_label import make_body_label
 from protoboard.services.rendering.packages.canvas import BodyCanvas
@@ -43,6 +46,59 @@ class DipIcRenderer(PrismRenderer):
         # Parameterized by the two pin columns; a degenerate layout (not two
         # columns) yields None → the plain bbox rectangle, same as before.
         return dip_silhouette(pkg)
+
+
+@register_renderer(kind=("dip_ic_socket", "wdip_ic_socket"))
+class DipSocketRenderer(DipIcRenderer):
+    """A graphite notched socket carrying the original DIP IC."""
+
+    def _draw_prism(
+        self, pkg: _PkgPrism, positions: list[Point]
+    ) -> list[QGraphicsItem] | None:
+        items = super()._draw_prism(pkg, positions)
+        if items is None:
+            return None
+        pins = pkg.pin_positions()
+        rows = max(p.x for p in pins) - min(p.x for p in pins)
+        width, length = dip_body_dims_mm(pkg.pin_count(), rows)
+        chip = replace(pkg, size_mm=Size3D(length, width, 0.0), margin_mm=None)
+        with self.paint_override(fill="#2b2b30"):
+            chip_items = super()._draw_prism(chip, positions)
+        for item in chip_items or []:
+            item.setZValue(item.zValue() + BodyCanvas.Z_STEP)
+            items.append(item)
+        return items
+
+
+@register_renderer(kind="dip_switch")
+class DipSwitchRenderer(PrismRenderer):
+    """Red flush housing with an individual slider for each pin pair."""
+
+    def _silhouette(self, pkg: _PkgPrism) -> PrismSilhouette | None:
+        return None
+
+    def render_body(self, positions: list[Point]) -> list[QGraphicsItem]:
+        items = super().render_body(positions)
+        pkg = self._pkg
+        canvas = self.body_canvas(positions)
+        canvas.track(items)
+        pins = pkg.pin_positions()
+        count = len(pins) // 2
+        for left, right in zip(pins[:count], reversed(pins[count:])):
+            x, y = (left.x + right.x) / 2.0, (left.y + right.y) / 2.0
+            canvas.addRect(
+                (x - 0.65, y - 0.32),
+                (x + 0.65, y + 0.32),
+                fill="#702521",
+                z=canvas.zAbove(),
+            )
+            canvas.addRect(
+                (x - 0.5, y - 0.24),
+                (x - 0.05, y + 0.24),
+                fill="#eeeeea",
+                z=canvas.zAbove(),
+            )
+        return [*items, *canvas.items]
 
 
 @register_renderer(kind="sil")
@@ -138,13 +194,11 @@ class SmdChipRenderer(PrismRenderer):
         )[:1]
 
 
-@register_renderer(kind=("dip_switch", "pin_header", "jst"))
+@register_renderer(kind=("pin_header", "jst"))
 class PlainBodyRenderer(PrismRenderer):
     """Kinds whose declared look is a plain rectangle — no notch, no housing.
 
-    ``dip_switch`` is the case the column guess *cannot* distinguish from a
-    real DIP-IC (same two columns, deliberately plain); ``pin_header`` / ``jst``
-    connectors carry their look in the per-kind fill colour instead.
+    ``pin_header`` / ``jst`` connectors carry their look in the per-kind fill colour.
     """
 
     def _silhouette(self, pkg: _PkgPrism) -> PrismSilhouette | None:

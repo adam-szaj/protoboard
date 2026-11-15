@@ -51,6 +51,10 @@ def placed_body_geometry(
     instance: ComponentInstance,
     placement: ComponentPlacement,
 ) -> PlacedBodyGeometry:
+    blocks = (
+        definition.body_blocks_routing
+        or instance.resolved_package().body_blocks_routing
+    )
     positions = list(
         iter_footprint_pin_positions(instance.resolved_footprint(), placement)
     )
@@ -66,12 +70,8 @@ def placed_body_geometry(
         # SMDs, moved leads, upright parts and renderer-plugin extensions.
         for x in range(floor(bounds.left()), floor(bounds.right()) + 1):
             for y in range(floor(bounds.top()), floor(bounds.bottom()) + 1):
-                mask[Point(x, y)] = body_bit | (
-                    pin_bit if definition.body_blocks_routing else PadCell(0)
-                )
+                mask[Point(x, y)] = body_bit | (pin_bit if blocks else PadCell(0))
     for pin in pins:
         cell = Point(floor(pin.x), floor(pin.y))
         mask[cell] = mask.get(cell, PadCell(0)) | PadCell.PIN | pin_bit
-    return PlacedBodyGeometry(
-        outline, pins, placement.side, definition.body_blocks_routing, mask
-    )
+    return PlacedBodyGeometry(outline, pins, placement.side, blocks, mask)

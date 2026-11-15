@@ -129,6 +129,7 @@ def build_pad_mask(
     Positions are snapped to holes (``round``); the package returns continuous
     grid coordinates (physics domain) and the mask lives on the discrete grid.
     """
+    body_blocks = body_blocks or package.body_blocks_routing
     mask: dict[Point, PadCell] = {}
     pin_bit = _pin_side_bit(mount_side)
     body_bit = _body_side_bit(mount_side)

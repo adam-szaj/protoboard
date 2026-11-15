@@ -3,7 +3,8 @@
 
 from __future__ import annotations
 
-from typing import ClassVar
+from dataclasses import replace
+from typing import ClassVar, cast
 
 from protoboard.domain.components.footprints import DIL
 from protoboard.domain.components.package.generators.base import (
@@ -15,6 +16,8 @@ from protoboard.domain.components.package.generators.base import (
 )
 from protoboard.domain.components.package.loader import PackageDefError
 from protoboard.domain.components.package.schema import AUTO
+from protoboard.domain.components.package.shapes import Prism
+from protoboard.geometry import Vector
 
 # DIP row spacing in holes (0.3" narrow / 0.6" wide at a 0.1" grid).
 DIP_NARROW_ROWS = 3.0
@@ -74,12 +77,15 @@ def _check_dip_pin_count(n: int) -> None:
         )
 
 
-@register_generator(kind=("dip_ic", "dip_switch"))
-class DipGenerator(PackageGenerator):
-    """Narrow (0.3") dual-row prism. ``dip_switch`` shares the geometry — the
-    notch / plain distinction is a renderer concern (kind drives dispatch)."""
+@register_generator(kind=("dip_ic"))
+class DipIcGenerator(PackageGenerator):
 
     rows_spacing: ClassVar[float] = DIP_NARROW_ROWS
+
+    body_blocks_routing: ClassVar[bool] = False
+
+    def body_dims_mm(self, n: int) -> tuple[float, float]:
+        return dip_body_dims_mm(n, self.rows_spacing)
 
     def generate(self, ctx: GeneratorContext) -> GeneratorContext:
         """Fill template values, or build directly when no template is bound."""
@@ -88,20 +94,28 @@ class DipGenerator(PackageGenerator):
             _check_dip_pin_count(n)
             pkg = prism_from_footprint(
                 DIL(n=n, rows_spacing=self.rows_spacing),
-                dims_mm=dip_body_dims_mm(n, self.rows_spacing),
+                dims_mm=self.body_dims_mm(n),
             )
             if pkg is None:
                 raise PackageDefError(f"a DIP kind cannot build a body for {n} pins")
-            return ctx.with_package(pkg)
+            return ctx.with_package(
+                replace(
+                    cast(Prism, pkg),
+                    body_blocks_routing=self.body_blocks_routing,
+                    body_axis=Vector(0, 1),
+                )
+            )
         values = dict(ctx.values)
+        values["body_blocks_routing"] = self.body_blocks_routing
+        values["body_axis"] = [0, 1]
         dims = dict(values.get("dims") or {})
         leads = dict(values.get("leads") or {})
         needs_dims = AUTO in (dims.get("ly"), dims.get("lx"))
         needs_steps = leads.get("body_offset") == AUTO
         if not (needs_dims or needs_steps):
-            return ctx
+            return ctx.with_values(values)
         _check_dip_pin_count(ctx.pin_count)
-        width, length = dip_body_dims_mm(ctx.pin_count, self.rows_spacing)
+        width, length = self.body_dims_mm(ctx.pin_count)
         if dims.get("ly") == AUTO:
             dims["ly"] = width  # across the pin rows
         if dims.get("lx") == AUTO:
@@ -113,8 +127,34 @@ class DipGenerator(PackageGenerator):
         return ctx.with_values(values)
 
 
+@register_generator(kind="dip_ic_socket")
+class DipGenerator(DipIcGenerator):
+    """Flush housing enclosing both pin rows, with no routing clearance."""
+
+    color: ClassVar[str | None] = "#505057"
+    body_blocks_routing: ClassVar[bool] = True
+
+    def body_dims_mm(self, n: int) -> tuple[float, float]:
+        _, length = super().body_dims_mm(n)
+        return self.rows_spacing * RASTER_MM + 1.25, length + 1.0
+
+
 @register_generator(kind="wdip_ic")
-class WideDipGenerator(DipGenerator):
-    """Wide (0.6") dual-row prism — the classic wide DIP."""
+class WideDipGenerator(DipIcGenerator):
+    """Wide (0.6") dual-row IC, raised above the board."""
 
     rows_spacing: ClassVar[float] = DIP_WIDE_ROWS
+
+
+@register_generator(kind="wdip_ic_socket")
+class WideDipSocketGenerator(DipGenerator):
+    """Flush socket preserving the wide DIP pinout."""
+
+    rows_spacing: ClassVar[float] = DIP_WIDE_ROWS
+
+
+@register_generator(kind="dip_switch")
+class DipSwitchGenerator(DipGenerator):
+    """Flush red DIP switch bank, one switch per pair of pins."""
+
+    color: ClassVar[str | None] = "#c8433c"

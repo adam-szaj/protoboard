@@ -133,12 +133,14 @@ def test_first_footprint_option_defines_default_geometry(tmp_path: Path) -> None
     defn = library.get("U_DIP14")
     footprint = defn.default_footprint(library.package_families)
 
-    assert len(defn.package_options) == 2
+    assert len(defn.package_options) == 4
     assert footprint.pin_count() == 14
     assert footprint.pin_positions()[7].x == 3.0
     assert [option.ref for option in defn.package_options] == [
         "U_DIP14-DIP-14-package/std",
         "U_DIP14-WDIP-14-package/std",
+        "U_DIP14-DIP-14-socket-package/std",
+        "U_DIP14-WDIP-14-socket-package/std",
     ]
 
 

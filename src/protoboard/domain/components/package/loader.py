@@ -728,6 +728,12 @@ def build_package(
         ),
         edge=_edge(edge_raw, EdgeStyle.SHARP, pkg),
         color=color,
+        body_blocks_routing=bool(merged.get("body_blocks_routing", False)),
+        body_axis=(
+            _as_vector(merged["body_axis"], "body_axis", pkg)
+            if "body_axis" in merged
+            else None
+        ),
         mount=_mount_style(merged.get("mount"), pkg),
         mount_points=_mount_points(merged.get("mount_points"), pkg),
         schema=schema,

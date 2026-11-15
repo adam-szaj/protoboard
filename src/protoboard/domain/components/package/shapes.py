@@ -140,6 +140,8 @@ class Package(Footprint):
     lineage: tuple[str, ...]
     bendable_pins: Mapping[int, PinBendSpec]
 
+    body_blocks_routing: bool = False
+
     @abstractmethod
     def pin_count(self) -> int: ...
 
@@ -534,6 +536,10 @@ class Prism(Package):
         default_factory=_empty_bendable_pins, hash=False
     )
 
+    body_blocks_routing: bool = False
+    # Fixed longitudinal axis for housings whose row pitch exceeds their length.
+    body_axis: Vector | None = None
+
     def pin_count(self) -> int:
         return self.leads.pin_count
 
@@ -574,6 +580,8 @@ class Prism(Package):
         along x; a square or empty cloud keeps the historical along=y
         convention (`lx` lands on world y).
         """
+        if self.body_axis is not None:
+            return self.body_axis
         pb = _pins_bbox(self.pin_positions())
         return Vector(1.0, 0.0) if pb.lx > pb.ly else Vector(0.0, 1.0)
 

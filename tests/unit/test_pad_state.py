@@ -894,3 +894,43 @@ class TestWirePinItem:
         pad._add_item(_wire_pin(n_a), "top")
         pad._add_item(_pin(n_b), "top")
         assert pad.electrical_net_on("top") is SHORT_CIRCUIT
+
+
+@pytest.mark.parametrize(
+    "kind,blocks",
+    [
+        ("dip_ic", False),
+        ("wdip_ic", False),
+        ("dip_ic_socket", True),
+        ("wdip_ic_socket", True),
+        ("dip_switch", True),
+    ],
+)
+@pytest.mark.parametrize("side", ["top", "bottom"])
+def test_resolved_dip_package_controls_routing_and_drc(kind, blocks, side, qapp):
+    from protoboard.domain.components.package.kind import (
+        GeneratorContext,
+        build_kind_package,
+    )
+    from protoboard.services.drc.body_geometry import placed_body_geometry
+    from protoboard.services.library.loader import load_builtin_package_defs
+
+    load_builtin_package_defs()
+    pkg = build_kind_package(kind, GeneratorContext(pin_count=8)).package
+    defn, _ = _packaged_defn()
+    family = PackageFamily("test-dip4", (PackageVariant("std", "std", pkg),))
+    inst = ComponentInstance.new("U", "U1", "").bind(defn, {family.family_id: family})
+    pl = ComponentPlacement(inst.id, Point(2.5, 2.5), 0, side)
+    layout = _empty_layout()
+    layout.placements[inst.id] = pl
+    idx = PadIndex(
+        _perfboard(12, 12), layout, Schematic(nets={}), {"U": defn}, {inst.id: inst}
+    )
+    interior = Point(3.5, 3.5)
+    assert idx.can_route_through(interior, side, our_net=None, wire_type="bare") == (
+        not blocks
+    )
+    opposite = "bottom" if side == "top" else "top"
+    assert idx.can_route_through(interior, opposite, our_net=None, wire_type="bare")
+    geometry = placed_body_geometry(defn, inst, pl)
+    assert geometry.blocks == blocks

@@ -35,6 +35,8 @@ from protoboard.services.rendering.packages.prism import (
 )
 from protoboard.services.rendering.packages.prism_kinds import (
     DipIcRenderer,
+    DipSocketRenderer,
+    DipSwitchRenderer,
     PlainBodyRenderer,
     SilHeaderRenderer,
     SmdChipRenderer,
@@ -48,6 +50,8 @@ __all__ = [
     "CylinderRenderer",
     "DevboardRenderer",
     "DipIcRenderer",
+    "DipSocketRenderer",
+    "DipSwitchRenderer",
     "DiscRenderer",
     "GenericBody",
     "PackageRenderer",

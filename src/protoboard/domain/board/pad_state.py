@@ -926,11 +926,11 @@ class PadIndex:
             footprint.append((key, side, pin_item))
         # Component body — every pad under the body (excluding pin pads which
         # already have PinItem) gets a ComponentBody on this side.
-        # ``blocks_routing`` propagates from the definition (default False —
-        # see ComponentDefinition.body_blocks_routing docstring).
+        # A flush package blocks routing even when its logical definition
+        # also offers a raised package with clearance.
         body = ComponentBody(
             id=comp_id,
-            blocks_routing=getattr(defn, "body_blocks_routing", False),
+            blocks_routing=defn.body_blocks_routing or package.body_blocks_routing,
         )
         pin_keys = {f[0] for f in footprint}
         # The package is the single source of truth for the body footprint: its

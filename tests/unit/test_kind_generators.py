@@ -708,5 +708,77 @@ class TestDeclarativeNodes:
         # inputs, so placement stays one confirm (no second pop-up).
         provider = DefaultFootprintChoiceProvider(lib.package_families)
         opts = provider.options(defn)
-        assert [o.is_kind for o in opts] == [True]
+        assert [o.is_kind for o in opts] == [True, True]
         assert provider.kind_params(opts[0].address) == []
+
+
+@pytest.mark.parametrize("pins", [4, 8, 16, 40])
+@pytest.mark.parametrize("wide", [False, True])
+def test_socket_encloses_pins_and_preserves_ic_pinout(wide, pins, builtin_kind_nodes):
+    kind = "wdip_ic" if wide else "dip_ic"
+    ic = build_kind_package(kind, GeneratorContext(pin_count=pins)).package
+    socket = build_kind_package(
+        kind + "_socket", GeneratorContext(pin_count=pins)
+    ).package
+    assert isinstance(ic, Prism) and isinstance(socket, Prism)
+    assert socket.pin_positions() == ic.pin_positions()
+    assert socket.bbox().lx > ic.bbox().lx
+    assert socket.bbox().ly >= ic.bbox().ly
+    assert all(socket.bbox().contains(p) for p in socket.pin_positions())
+    assert socket.body_blocks_routing
+    assert not ic.body_blocks_routing
+
+
+def test_dip_switch_blocks_wires_under_body(builtin_kind_nodes):
+    switch = build_kind_package("dip_switch", GeneratorContext(pin_count=8)).package
+    assert isinstance(switch, Prism)
+    assert switch.body_blocks_routing
+    assert all(switch.bbox().contains(p) for p in switch.pin_positions())
+
+
+@pytest.mark.parametrize("kind", ["dip_ic", "wdip_ic"])
+def test_library_offers_socket_with_same_pin_mapping(
+    tmp_path, builtin_kind_nodes, kind
+):
+    from protoboard.domain.components.package.family import resolve_variant
+    from protoboard.services.library.loader import load_library
+
+    (tmp_path / "ic.yaml").write_text(
+        "components:\n  - name: IC\n    pins: {meta: [A, B, C, D]}\n"
+        f"    package: {{kind: {kind}, "
+        "pins: {map: {1: [4], 2: [3], 3: [2], 4: [1]}}}\n"
+    )
+    lib = load_library([tmp_path], package_families={})
+    options = lib.get("IC").package_options
+    assert len(options) == 2
+    assert (
+        options[0].pin_map == options[1].pin_map == {1: (4,), 2: (3,), 3: (2,), 4: (1,)}
+    )
+    ic = resolve_variant(lib.package_families, options[0].ref).package
+    socket = resolve_variant(lib.package_families, options[1].ref).package
+    assert socket.kind == kind + "_socket"
+    assert socket.pin_positions() == ic.pin_positions()
+
+
+@pytest.mark.parametrize(
+    "kind,blocks",
+    [
+        ("dip_ic", False),
+        ("wdip_ic", False),
+        ("dip_ic_socket", True),
+        ("wdip_ic_socket", True),
+        ("dip_switch", True),
+    ],
+)
+@pytest.mark.parametrize("side", ["top", "bottom"])
+def test_dip_body_mask_blocks_only_mount_side(kind, blocks, side, builtin_kind_nodes):
+    from protoboard.domain.components.package.mask import PadCell, build_pad_mask
+    from protoboard.geometry import Point
+
+    pkg = build_kind_package(kind, GeneratorContext(pin_count=8)).package
+    mask = build_pad_mask(pkg, mount_side=side)
+    bits = mask[Point(1, 1)]
+    mount_pin = PadCell.PIN_TOP if side == "top" else PadCell.PIN_BOTTOM
+    other_pin = PadCell.PIN_BOTTOM if side == "top" else PadCell.PIN_TOP
+    assert bool(bits & mount_pin) == blocks
+    assert not bits & other_pin

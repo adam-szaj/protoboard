@@ -563,14 +563,14 @@ class TestDeclaredKindSilhouette:
         # a notch on it — the declared kind dispatches PlainBodyRenderer, and
         # that wins.
         from protoboard.domain.components.package.shapes import Prism
-        from protoboard.services.rendering.packages import PlainBodyRenderer
+        from protoboard.services.rendering.packages import DipSwitchRenderer
         from protoboard.services.rendering.prism_silhouette import silhouette_for
 
         pkg = _kind_pkg("dip_switch", 8)
         assert isinstance(pkg, Prism)
         assert isinstance(silhouette_for(pkg), DipSilhouette)
         shape = PackageBody(pkg)  # type: ignore[arg-type]
-        assert type(shape) is PlainBodyRenderer
+        assert type(shape) is DipSwitchRenderer
         assert shape._silhouette(pkg) is None  # type: ignore[arg-type]
 
     def test_unknown_kind_renders_plain_not_guessed(self) -> None:
@@ -2155,3 +2155,37 @@ class TestBodyShapeContract:
     ) -> None:
         result = shape_factory().drawn_pin_numbers(positions)
         assert isinstance(result, frozenset)
+
+
+@pytest.mark.parametrize("kind", ["dip_ic_socket", "wdip_ic_socket"])
+def test_socket_draws_larger_notched_housing_and_ic(qtbot, kind):
+    from protoboard.services.rendering.packages import DipIcRenderer, DipSocketRenderer
+
+    pkg = _kind_pkg(kind, 8)
+    renderer = PackageBody(pkg)
+    assert isinstance(renderer, DipSocketRenderer)
+    assert isinstance(renderer, DipIcRenderer)
+    body, _ = renderer.draw(pkg.pin_positions(), _RED, _DARK, 1.0, _Z)
+    paths = [
+        item
+        for item in body
+        if isinstance(item, QGraphicsPathItem)
+        and item.path().boundingRect().width() > 1
+    ]
+    assert len(paths) == 2
+    assert paths[0].path().boundingRect().contains(paths[1].path().boundingRect())
+    assert paths[0].path().elementCount() > 6
+    assert paths[1].zValue() > paths[0].zValue()
+
+
+@pytest.mark.parametrize("pins", [4, 8, 16])
+def test_switch_draws_one_slider_per_pin_pair(qtbot, pins):
+    pkg = _kind_pkg("dip_switch", pins)
+    body, _ = PackageBody(pkg).draw(pkg.pin_positions(), _RED, _DARK, 1.0, _Z)
+    sliders = [
+        item
+        for item in body
+        if isinstance(item, QGraphicsPathItem)
+        and item.brush().color().name() == "#eeeeea"
+    ]
+    assert len(sliders) == pins // 2

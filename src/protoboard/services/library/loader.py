@@ -44,6 +44,10 @@ from protoboard.domain.components.package.generators import (
     KIND_GENERATORS,
     ResidualKind,
 )
+from protoboard.domain.components.package.kind import (
+    GeneratorContext,
+    build_kind_package,
+)
 from protoboard.errors import SerializationError
 from protoboard.instrumentation.debug_trace import traced
 from protoboard.services.library.builtin_package_defs import load_builtin_package_defs
@@ -996,6 +1000,38 @@ def _component_from_dict(
                 pin_count=len(meta_pins),
             ),
         )
+    # Socket alternatives keep the exact logical pin mapping of their IC.
+    for option in tuple(options):
+        variant = resolve_variant(family_catalogue, option.ref)
+        socket_kind = {
+            "dip_ic": "dip_ic_socket",
+            "wdip_ic": "wdip_ic_socket",
+        }.get(
+            (
+                getattr(variant.package, "kind", None)
+                or variant.package.lineage[-1]
+                or ""
+            )
+            if variant and variant.package.lineage
+            else ""
+        )
+        if socket_kind is None or variant is None:
+            continue
+        socket = build_kind_package(
+            socket_kind, GeneratorContext(pin_count=variant.package.pin_count())
+        ).package
+        assert socket is not None
+        ref = _register_component_package(
+            socket,
+            family_id=f"{data['name']}-{option.name}-socket-package",
+            label=f"{option.name} + socket",
+            families=family_catalogue,
+            contributed_families=contributed,
+        )
+        options.append(
+            dataclasses.replace(option, name=f"{option.name} + socket", ref=ref)
+        )
+
     for option in options:
         variant = resolve_variant(family_catalogue, option.ref)
         if variant is None:
