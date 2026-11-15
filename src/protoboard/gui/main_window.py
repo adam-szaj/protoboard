@@ -2787,12 +2787,17 @@ class MainWindow(QMainWindow):
 
         load_renderer_plugins(library_dirs)
         load_generator_plugins(library_dirs)
-        new_library = load_library(library_dirs, self._session.package_families)
+        # Load against the builtin catalogue, not the previous library's inline
+        # families: registering those again would skip their owning components.
+        new_library = load_library(library_dirs)
         self._session.library = new_library
+        self._session.package_families.update(new_library.package_families)
         self._session.components = ComponentCatalog(
             ((name, new_library.get(name)) for name in new_library.names()),
             package_families=self._session.package_families,
         )
+        self._session.rebuild_all_pin_identities()
+        self._session.invalidate_graph()
         self._library_panel.set_library(new_library)
         # Re-apply render throttles in case the user adjusted them in
         # PreferencesDialog → Performance.  Cheap (just QTimer.setInterval).

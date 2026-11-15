@@ -382,7 +382,9 @@ class SelectTool(ControllerTool):
     def on_scene_cleared(self) -> None:
         # The scene was rebuilt — our overlay QGraphicsItems are gone; drop the
         # stale references so a later clear doesn't touch freed items.
-        self.preview.on_scene_cleared()
+        # Permanent tools can receive this before their first activation.
+        if self._preview is not None:
+            self._preview.on_scene_cleared()
         if self._overlays is not None:
             self._overlays.clear()
 
