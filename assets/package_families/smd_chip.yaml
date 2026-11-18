@@ -5,6 +5,7 @@ families:
     label: "Imperial SMD chip"
     color: "#cdd2d6"
     edge: sharp
+    label_template: "SMD-{variant.id}"
     default: "0805"
     variants:
       - id: "0402"

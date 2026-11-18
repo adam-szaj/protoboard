@@ -109,7 +109,7 @@ components:
   description: "Programable Zener Diode IC"
   component_class: ic
   package_options:
-  - {name: TO92, ref: "@q-tht/TO-92/std", pins: {map: {1: [1], 2: [2], 3: [3]}}}
+  - {name: TO92, ref: "#q-tht/TO-92/std", pins: {map: {1: [1], 2: [2], 3: [3]}}}
   pins:
     meta:
     - Ref

@@ -6,7 +6,7 @@ components:
 - name: _D_DO35_Z
   component_class: diode_zener
   package_options:
-  - {name: DO-35, ref: "@d-tht/DO/35", pins: {map: {1: [1], 2: [2]}}}
+  - {name: DO-35, ref: "#d-tht/DO/35", pins: {map: {1: [1], 2: [2]}}}
   bendable_pins:
     2:
       min_reach: 1
@@ -20,7 +20,7 @@ components:
 - name: _D_DO41_Z
   component_class: diode_zener
   package_options:
-  - {name: DO-41, ref: "@d-tht/DO/41", pins: {map: {1: [1], 2: [2]}}}
+  - {name: DO-41, ref: "#d-tht/DO/41", pins: {map: {1: [1], 2: [2]}}}
   bendable_pins:
     2:
       min_reach: 1

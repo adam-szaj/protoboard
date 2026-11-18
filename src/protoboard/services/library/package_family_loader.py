@@ -31,8 +31,9 @@ to parse are logged and skipped so one bad asset does not break startup.
 from __future__ import annotations
 
 import copy
+from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import structlog
 from ruamel.yaml import YAML
@@ -41,11 +42,17 @@ from protoboard.domain.components.package.family import (
     PackageFamily,
     PackageVariant,
 )
+from protoboard.domain.components.package.kind import (
+    GeneratorContext,
+    build_kind_package,
+)
 from protoboard.domain.components.package.loader import (
     PackageDefError,
     build_package,
+    extends_chain,
     resolve_extends,
 )
+from protoboard.domain.components.package.shapes import Package
 from protoboard.paths import BUILTIN_ASSETS_DIR as _BUILTIN_ASSETS_DIR
 from protoboard.services.library.builtin_package_defs import load_builtin_package_defs
 
@@ -186,7 +193,6 @@ def _build_variant(
     path: Path,
 ) -> PackageVariant:
     variant_id = str(variant["id"])
-    label = str(variant.get("label", variant_id))
 
     # Compose the package definition: family-inherited fields, then the
     # variant's own (dims / leads deep-merged so a variant tops up the family).
@@ -199,24 +205,48 @@ def _build_variant(
         else:
             node[key] = val
 
-    # Resolve the extends chain against the builtin generics, then build.
-    extends = node.pop("extends", None)
-    synthetic_name = f"{family_id}/{variant_id}"
-    registry = dict(generics)
-    node["name"] = synthetic_name
-    if extends is not None:
-        node["extends"] = str(extends)
-    registry[synthetic_name] = node
+    node["variant"] = {"id": variant_id}
+    address = f"{family_id}/{variant_id}"
     try:
-        merged = resolve_extends(synthetic_name, registry)
-        from protoboard.domain.components.package.loader import extends_chain
-
-        # Lineage: extends ancestry, with the family id spliced in before the
-        # variant leaf — a renderer registered for the family (e.g. "TO-220")
-        # covers every variant unless a more specific one claims the leaf.
-        chain = extends_chain(synthetic_name, registry)
-        lineage = (*chain[:-1], family_id, synthetic_name)
-        package = build_package(merged, synthetic_name, lineage=lineage)
+        if "ref" in node or "kind" in node:
+            option = {**variant, "name": node.pop("name", variant_id)}
+            package = _generate_variant(node, option, family_id, address)
+        else:
+            registry = {**generics, address: {**node, "name": address}}
+            merged = resolve_extends(address, registry)
+            chain = extends_chain(address, registry)
+            lineage = (*chain[:-1], family_id, address)
+            package = build_package(merged, address, lineage=lineage)
     except PackageDefError as exc:
-        raise ValueError(f"{path}:{synthetic_name}: {exc}") from exc
+        raise ValueError(f"{path}:{address}: {exc}") from exc
+    label = str(variant.get("label", package.display_label or variant_id))
     return PackageVariant(variant_id=variant_id, label=label, package=package)
+
+
+def _generate_variant(
+    node: dict[str, Any], option: dict[str, Any], family_id: str, address: str
+) -> Package:
+    """Dispatch a family variant through the registered kind and retain its address."""
+    kind = node.pop("kind", None)
+    if "ref" in node:
+        ref = node.pop("ref")
+        if kind is not None or not isinstance(ref, str) or not ref.startswith("$"):
+            raise PackageDefError("expected a $ generator reference")
+        kind = ref[1:]
+    if "extends" in node or not isinstance(kind, str) or not kind:
+        raise PackageDefError("expected a single generator kind")
+
+    pins = node.get("pins")
+    count = pins.get("count") if isinstance(pins, dict) else None
+    if type(count) is not int or count < 1:
+        raise PackageDefError("generator needs a positive pins.count")
+    result = build_kind_package(
+        kind, GeneratorContext(pin_count=count, values=node, option=option)
+    )
+    package = result.package
+    if package is None or package.pin_count() != count:
+        raise PackageDefError("generator must build a body matching pins.count")
+    return cast(
+        Package,
+        replace(cast(Any, package), lineage=(*package.lineage, family_id, address)),
+    )

@@ -252,14 +252,22 @@ def _parse_package_options(
         name_raw = entry.get("name", ref)
         name = str(name_raw) if name_raw is not None else ""
         if ref is not None:
-            if ref.startswith("@") and len(ref) > 1:
-                ref = ref[1:]
+            address = ref[1:]
+            family = families.get(address)
+            variant = resolve_variant(families, address)
+            if ref.startswith("#") and family is None and variant is not None:
+                ref = address
                 if "name" not in entry:
-                    name = ref
-                if resolve_variant(families, ref) is None:
+                    name = variant.package.display_label or variant.label
+            elif ref.startswith("@"):
+                # Older libraries also use @ for a concrete variant.
+                if variant is None:
                     raise SerializationError(
-                        f"{source}: package option ref @{ref} did not resolve"
+                        f"{source}: package option ref {ref} did not resolve"
                     )
+                ref = address
+                if "name" not in entry:
+                    name = address
             else:
                 package_raw = _normalize_package_ref({"ref": ref}, source)
         option_pins = _pins_block(entry, source)

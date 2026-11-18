@@ -16,7 +16,7 @@ biblioteki wskazanego przez `component_library_dirs`.
 
 | Potrzeba | Najprostsza deklaracja |
 | --- | --- |
-| Istniejąca gotowa obudowa | Opcja `ref: "@rodzina/wariant"`. |
+| Istniejąca gotowa obudowa | Opcja `ref: "#rodzina/wariant"`. |
 | Kilka gotowych rozmiarów wspólnych dla różnych komponentów | `families` z `variants`, oferowane przez `@rodzina`. |
 | Wspólna geometria, która ma być uzupełniana lub nadpisywana | Szablon `packages` i `package: {extends: nazwa, ...}`. |
 | Jedna kompletna nazwana geometria | `ref: "#nazwa"`. |
@@ -198,13 +198,14 @@ Geometria obok `ref` jest błędem; własne wymiary umieszcza się w `package`.
 
 | Prefiks | Znaczenie |
 | --- | --- |
-| `@family/variant` | Istniejący, gotowy wariant katalogowy. |
+| `#family/variant` | Istniejący, gotowy wariant katalogowy. |
 | `@family` | Wszystkie istniejące warianty tej rodziny; domyślnie wariant wskazany przez `default` rodziny lub pierwszy. |
 | `#name` | Nazwana definicja z `packages`, materializowana przez `extends: name`; musi być kompletna w tym miejscu. |
 | `$kind` | Zarejestrowany generator, uruchomiony dla tej opcji; musi dać gotowy pakiet bez dodatkowych pytań. |
 
 Prefiksy są składnią źródłowego YAML i należy ujmować je w cudzysłów. Rozstrzygnięte
-adresy runtime nie mają prefiksu. `#` nie oznacza automatycznie kompletnej
+adresy runtime nie mają prefiksu. Starszy zapis `@rodzina/wariant` nadal działa.
+Przy opcji `#rodzina/wariant` bez pola `name` loader pobiera nazwę z katalogu. `#` nie oznacza automatycznie kompletnej
 definicji: może wskazywać szablon, ale skrót `ref: "#..."` bezpośrednio w opcji nie pozwala
 dopisać brakujących wymiarów. W takim przypadku należy zastosować
 `package: {ref: "#nazwa", ...}` albo `package: {extends: nazwa, ...}`.
@@ -218,7 +219,7 @@ kolejnej opcji `pins: {map: {1: *p1, 2: *p2}}`. `&p1` nazywa wartość, a `*p1`
 wstawia tę samą wartość; to standard YAML, niezwiązany z prefiksami referencji
 pakietów ani z numerowaniem MetaPinów.
 
-Poniższy samodzielny przykład pokazuje `@family`, `@family/variant`, `#name`,
+Poniższy samodzielny przykład pokazuje `@family`, `#family/variant`, `#name`,
 pakiet inline wewnątrz opcji oraz skrót tekstowy:
 
 ```yaml
@@ -250,14 +251,14 @@ components:
     footprint_style: "color: #a85"
     package_options:
       - {name: Catalog, group: "Foil/Catalog", ref: "@doc/foil"}
-      - {name: Fixed, ref: "@doc/foil/small", style: "color: #aa5"}
+      - {name: Fixed, ref: "#doc/foil/small", style: "color: #aa5"}
       - {name: Named, ref: "#doc-box"}
       - name: Own
         group: Foil
         package:
           ref: "#doc-box"
           dims: {ly: 3.5}
-      - "@doc/foil/large"
+      - "#doc/foil/large"
 ```
 
 Wariant rodziny dziedziczy wszystkie nieorganizacyjne pola rodziny.
@@ -269,7 +270,7 @@ wariantu innej rodziny. Lista `variants` nie może być pusta.
 Pełny katalog zawiera także rodziny tworzone przez
 `domain/components/package/generated_families.py`: `dip-N` i `wdip-N` dla
 parzystych N od 4 do 64 oraz `sil-N` dla N od 3 do 40, każdą z wariantem `std`.
-Odwołanie `@dip-8/std` wybiera gotowy element katalogu, natomiast
+Odwołanie `#dip-8/std` wybiera gotowy element katalogu, natomiast
 `package: {ref: "$dip_ic"}` uruchamia generator dla danego komponentu. To dwie
 osobne drogi do obudowy DIP.
 
@@ -281,7 +282,7 @@ parametry, np. `rows: 2`. Tak samo `ref: "#doc-box"` wybiera nazwany szablon
 i pozwala uzupełnić jego `dims` lub `leads`, jak w powyższej opcji `Own`.
 Zwykłe `extends` dla geometrii pozostaje obsługiwane.
 
-Referencje katalogowe `@rodzina/wariant` i `@rodzina` deklaruje się wyłącznie
+Referencje katalogowe `#rodzina/wariant` i `@rodzina` deklaruje się wyłącznie
 bezpośrednio w `package_options`; nie są dozwolone w wewnętrznym `package`.
 `ref` nie można łączyć w jednym `package` z `kind` ani `extends` — wybór
 źródła musi być jednoznaczny. Nie wolno też przenosić parametrów geometrii
@@ -295,12 +296,20 @@ nazwą używaną przez rejestr generatorów, wynikowy `Package` i renderer.
 
 ### Grupy i drzewo pickera
 
-Ścieżka prezentacji to `{group albo źródłowe ref}/{name}`. Każdy `/` w dowolnym
-z tych pól tworzy poziom drzewa; puste segmenty są pomijane, a ostatni segment
-jest wybieralnym liściem. Jawne `group: ""` usuwa domyślną grupę. Opcja inline
-bez `group` i `ref` korzysta tylko z `name`. Odwołanie do całej rodziny rozwija
-się do liści, dodając `/variant_id` do nazwy opcji. To organizacja prezentacji,
-nie zmiana technicznego adresu geometrii.
+Picker rozwija rodzinę do listy wariantów. Każdy liść ma nazwę pakietu
+(`display_label`) lub etykietę wariantu. Dla rodziny wielowariantowej
+domyślna grupa nosi nazwę rodziny. Można ją zmienić polem `group`,
+a `group: ""` umieszcza liście na najwyższym poziomie. Ukośniki w polu
+`group` wyznaczają kolejne poziomy drzewa. Nazwa z katalogu jest wyświetlana
+dosłownie. Jawne nazwy opcji bez etykiety katalogowej mogą zawierać ścieżkę.
+
+W bibliotece kondensatorów poniższy wpis udostępnia wszystkie rozmiary
+kondensatora elektrolitycznego. Dodanie rozmiaru wymaga edycji tylko rodziny.
+
+```yaml
+package_options:
+  - {ref: "@c-tht/radial-electrolytic", group: "Metal electrolytic"}
+```
 
 ```yaml
 components:
@@ -694,6 +703,14 @@ identyfikuje wpis w `KIND_GENERATORS`; nie jest nazwą klasy bryły ani rodziny.
 | `jst` | Co najmniej 2 piny | Jeden rząd i jasny korpus złącza. |
 | `generic` | Co najmniej 1 pin | Zastępczy bbox nad rzędem pinów; bez maski kolizji korpusu i bez mechaniki gięcia. To świadomie uproszczona geometria. |
 | `generic-prism` | Dokładnie 2 piny; nazwa opcji z wymiarami | Sztywny korpus radialny o podanym rozstawie i wymiarach, np. kondensator foliowy. |
+| `generic-cylinder` | Dokładnie 2 piny, rozstaw i wymiary w nazwie wariantu | Pionowy cylinder radialny, np. kondensator elektrolityczny. |
+
+W rodzinie generowanej podaj `ref: "$generic-cylinder"` i `pins: {count: 2}`.
+Wariant o `id: "8"` i `name: "2.5mm/8x12"` ma rozstaw wyprowadzeń 2,5 mm,
+średnicę 8 mm i wysokość 12 mm. Akceptowany jest też zapis `2.5mm@8x12`.
+Identyfikator służy do zapisu wyboru w projekcie. Wspólny dla rodziny
+`label_template: "Radial-D{variant.id}"` nadaje temu wariantowi nazwę
+`Radial-D8` w pickerze.
 
 W aktualnym kodzie siatka domeny pakietów wynosi **2,5 mm na otwór**.
 `jst` nie przyjmuje parametru rzeczywistego rastra JST PH 2,0 mm ani XH 2,5 mm:

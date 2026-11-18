@@ -255,6 +255,33 @@ class TestTypedPackageReferences:
             ],
         }
 
+    def test_concrete_ref_uses_catalogue_variant_without_copying(self) -> None:
+        from protoboard.domain.components.package.family import (
+            PackageFamily,
+            PackageVariant,
+        )
+        from protoboard.domain.components.package.generated_families import sil_family
+
+        body = sil_family(2).default_variant().package
+        family = PackageFamily(
+            "test/chip",
+            (
+                PackageVariant("small", "Small chip", body),
+                PackageVariant("large", "Large chip", body),
+            ),
+            default_id="large",
+        )
+        families = {family.family_id: family}
+        address = family.address("small")
+        raw = {"name": "C", "meta_pins": ["A", "B"], "package_options": ["#" + address]}
+        contributed: dict = {}
+        definition = _component_from_dict(raw, Path("refs.yaml"), families, contributed)
+        (option,) = definition.package_options
+        assert option.ref == address
+        assert option.name == "Small chip"
+        assert option.pin_map == {1: (1,), 2: (2,)}
+        assert not contributed
+
     def test_family_ref_is_normalized_to_canonical_address(self) -> None:
         from protoboard.domain.components.package.generated_families import (
             generate_inline_families,
@@ -935,8 +962,29 @@ class TestConsolidatedPassives:
         assert (
             cp.meta_pin(1).labels[0] == "+" and cp.meta_pin(2).labels[0] == "-"
         )  # polarity kept
-        assert "Disc-D5" in [o.name for o in c.package_options]
-        assert "Radial-D5" in [o.name for o in cp.package_options]
+        from protoboard.domain.components.package.generated_families import (
+            offered_package_options,
+        )
+
+        families = _families(lib)
+        assert [o.name for o in offered_package_options(c, families)] == [
+            "Disc-D5",
+            "Disc-D7",
+            "Disc-D10",
+            "SMD-0805",
+            "SMD-0603",
+        ]
+        (family,) = cp.package_options
+        assert family.ref == "c-tht/radial-electrolytic"
+        options = offered_package_options(cp, families)
+        assert [o.name for o in options] == [
+            "Radial-D5",
+            "Radial-D6.3",
+            "Radial-D8",
+            "Radial-D10",
+        ]
+        assert all(o.pin_map == {1: (1,), 2: (2,)} for o in options)
+        assert all(o.group == "Metal electrolytic" for o in options)
 
     def test_foil_capacitor_builds_custom_prism(self) -> None:
         from protoboard.domain.components.package import Prism, resolve_variant
@@ -1026,13 +1074,16 @@ class TestConsolidatedPassives:
     @pytest.mark.parametrize("name", ["C", "C_POL"])
     def test_radial_capacitor_packages_remain_rigid(self, name: str) -> None:
         from protoboard.domain.components.package.family import resolve_variant
+        from protoboard.domain.components.package.generated_families import (
+            offered_package_options,
+        )
         from protoboard.domain.components.package.reach import package_to_bend_specs
 
         library = self._lib()
         families = _families(library)
         options = [
             option
-            for option in library.get(name).package_options
+            for option in offered_package_options(library.get(name), families)
             if option.ref.startswith("c-tht/")
         ]
         assert options

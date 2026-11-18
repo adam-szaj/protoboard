@@ -13,7 +13,7 @@ components:
 - name: _D_DO35
   extends: _D
   package_options:
-  - ref: "@d-tht/DO/35"
+  - ref: "#d-tht/DO/35"
     pins:
       map:
         1:
@@ -29,7 +29,7 @@ components:
 - name: _D_DO41
   extends: _D
   package_options:
-  - ref: "@d-tht/DO/41"
+  - ref: "#d-tht/DO/41"
     pins:
       map:
         1:
@@ -45,7 +45,7 @@ components:
 - name: _D_DO201
   extends: _D
   package_options:
-  - ref: "@d-tht/DO/201"
+  - ref: "#d-tht/DO/201"
     pins:
       map:
         1:

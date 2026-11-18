@@ -153,18 +153,18 @@ def offered_package_options(
         family = families.get(option.ref)
         if family is not None:
             single = len(family.variants) == 1
+            alias = option.name if option.name != family.family_id else None
+            group = option.group
+            if group is None and not single:
+                group = alias or family.display_label
             for variant in family.variants:
                 offered.append(
                     dataclasses.replace(
                         option,
                         name=variant.package.display_label
-                        or (option.name if single else variant.label),
+                        or (alias if single and alias else variant.label),
                         ref=family.address(variant.variant_id),
-                        group=(
-                            option.group
-                            if single or option.group is not None
-                            else option.name
-                        ),
+                        group=group,
                     )
                 )
         else:

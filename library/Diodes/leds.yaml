@@ -11,7 +11,7 @@ components:
 - name: _LED_2_5mm
   extends: _LED
   package_options:
-  - ref: "@led-tht/round/2.5"
+  - ref: "#led-tht/round/2.5"
     pins:
       map:
         1:
@@ -21,7 +21,7 @@ components:
 - name: _LED_3_0mm
   extends: _LED
   package_options:
-  - ref: "@led-tht/round/3"
+  - ref: "#led-tht/round/3"
     pins:
       map:
         1:
@@ -31,7 +31,7 @@ components:
 - name: _LED_5_0mm
   extends: _LED
   package_options:
-  - ref: "@led-tht/round/5"
+  - ref: "#led-tht/round/5"
     pins:
       map:
         1:

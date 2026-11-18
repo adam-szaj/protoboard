@@ -5,6 +5,7 @@ families:
     label: "Ceramic disc"
     color: "#d6c08c"
     disc_profile: candy
+    label_template: "Disc-D{variant.id}"
     default: "5"
     variants:
       - id: "5"

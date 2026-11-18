@@ -155,7 +155,7 @@ class DefaultFootprintChoiceProvider:
             if variant is not None and variant.package.display_label:
                 label = variant.package.display_label
             elif variant is not None and (
-                option.name == option.ref
+                option.name in (option.ref, variant.label)
                 or (family is not None and option.name == family.family_id)
             ):
                 label = variant.label

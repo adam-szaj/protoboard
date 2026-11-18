@@ -16,12 +16,12 @@ components:
       max_reach: 23
       default: {x: 0, y: 4}
   package_options:
-  - {name: DIN-0207, ref: "@r-tht/DIN/0207", pins: {map: {1: &id001 [1], 2: &id002 [2]}}} # 1/4 W axial (default)
-  - {name: DIN-0204, ref: "@r-tht/DIN/0204", pins: {map: {1: *id001, 2: *id002}}} # smaller axial
-  - {name: DIN-0411, ref: "@r-tht/DIN/0411", pins: {map: {1: *id001, 2: *id002}}} # bigger axial
-  - {name: DIN-0617, ref: "@r-tht/DIN/0617", pins: {map: {1: *id001, 2: *id002}}} # power axial
-  - {name: SMD-0805, ref: "@chip-smd/imperial/0805", style: "color: #222", pins: {map: {1: *id001, 2: *id002}}} # rigid chip
-  - {name: SMD-0603, ref: "@chip-smd/imperial/0603", style: "color: #222", pins: {map: {1: *id001, 2: *id002}}} # rigid chip
+  - {name: DIN-0207, ref: "#r-tht/DIN/0207", pins: {map: {1: &id001 [1], 2: &id002 [2]}}} # 1/4 W axial (default)
+  - {name: DIN-0204, ref: "#r-tht/DIN/0204", pins: {map: {1: *id001, 2: *id002}}} # smaller axial
+  - {name: DIN-0411, ref: "#r-tht/DIN/0411", pins: {map: {1: *id001, 2: *id002}}} # bigger axial
+  - {name: DIN-0617, ref: "#r-tht/DIN/0617", pins: {map: {1: *id001, 2: *id002}}} # power axial
+  - {ref: "#chip-smd/imperial/0805", style: "color: #222", pins: {map: {1: *id001, 2: *id002}}} # rigid chip
+  - {ref: "#chip-smd/imperial/0603", style: "color: #222", pins: {map: {1: *id001, 2: *id002}}} # rigid chip
 
   pins:
     meta:

@@ -6,7 +6,7 @@ components:
 - name: _XTAL_HC49
   component_class: crystal
   package_options:
-  - {name: HC-49, ref: "@y-tht/HC-49/std", pins: {map: {1: [1], 2: [2]}}}
+  - {name: HC-49, ref: "#y-tht/HC-49/std", pins: {map: {1: [1], 2: [2]}}}
 
   # -----------------------------------------------------------------------
   # Crystals (HC-49/U through-hole)

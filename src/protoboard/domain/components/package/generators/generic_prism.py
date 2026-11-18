@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Two-pin radial prism whose pitch and body size come from an option name."""
+"""Two-pin radial bodies whose pitch and dimensions come from an option name."""
 
 from __future__ import annotations
 
@@ -16,38 +16,41 @@ from protoboard.domain.components.package.loader import PackageDefError
 from protoboard.domain.components.package.schema import AUTO
 
 _NUMBER = r"(?:\d+(?:\.\d*)?|\.\d+)"
-_NAME = re.compile(
-    rf"(?P<raster>{_NUMBER})mm(@|/)(?P<lx>{_NUMBER})x"
-    rf"(?P<ly>{_NUMBER})x(?P<lz>{_NUMBER})"
-)
 
 
-@register_generator(kind="generic-prism")
-class GenericPrismGenerator(PackageGenerator):
-    """Build a rigid radial prism from ``pitch_mm@lx x ly x lz``."""
+class RadialSizeGenerator(PackageGenerator):
+    """Fill radial body dimensions and pitch from a named size option."""
+
+    kind_name: str
+    dimensions: tuple[str, ...]
 
     def generate(self, ctx: GeneratorContext) -> GeneratorContext:
         if ctx.pin_count != 2:
-            raise PackageDefError("generic-prism needs exactly two pins")
+            raise PackageDefError(f"{self.kind_name} needs exactly two pins")
         name = str(ctx.option.get("name", ""))
-        match = _NAME.fullmatch(name)
+        dimension_pattern = "x".join(
+            rf"(?P<{key}>{_NUMBER})" for key in self.dimensions
+        )
+        match = re.fullmatch(rf"(?P<raster>{_NUMBER})mm[@/]{dimension_pattern}", name)
         if match is None:
             raise PackageDefError(
-                f"generic-prism option name {name!r} must be "
-                "'<raster>mm@<lx>x<ly>x<lz>' (or / instead of @)"
+                f"{self.kind_name} option name {name!r} must be "
+                f"'<raster>mm@{'x'.join(self.dimensions)}' (or / instead of @)"
             )
         sizes = {key: float(value) for key, value in match.groupdict().items()}
         if any(value <= 0 for value in sizes.values()):
-            raise PackageDefError(f"generic-prism option {name!r} needs positive sizes")
+            raise PackageDefError(
+                f"{self.kind_name} option {name!r} needs positive sizes"
+            )
         holes = sizes["raster"] / RASTER_MM
         if not math.isclose(holes, round(holes), abs_tol=1e-9):
             raise PackageDefError(
-                f"generic-prism option {name!r} raster must be a multiple "
+                f"{self.kind_name} option {name!r} raster must be a multiple "
                 f"of {RASTER_MM:g} mm"
             )
         values = dict(ctx.values)
         dims = dict(values["dims"])
-        for key in ("lx", "ly", "lz"):
+        for key in self.dimensions:
             if dims.get(key) == AUTO:
                 dims[key] = sizes[key]
         leads = dict(values["leads"])
@@ -56,3 +59,15 @@ class GenericPrismGenerator(PackageGenerator):
         values["dims"] = dims
         values["leads"] = leads
         return ctx.with_values(values)
+
+
+@register_generator(kind="generic-prism")
+class GenericPrismGenerator(RadialSizeGenerator):
+    kind_name = "generic-prism"
+    dimensions = ("lx", "ly", "lz")
+
+
+@register_generator(kind="generic-cylinder")
+class GenericCylinderGenerator(RadialSizeGenerator):
+    kind_name = "generic-cylinder"
+    dimensions = ("diameter", "length")

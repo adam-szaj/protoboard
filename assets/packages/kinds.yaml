@@ -57,3 +57,9 @@ packages:
     extends: prism_radial
     dims: {lx: auto, ly: auto, lz: auto}
     leads: {body_offset: auto}
+
+  - name: generic-cylinder
+    kind: generic-cylinder
+    extends: cylinder_radial
+    dims: {diameter: auto, length: auto}
+    leads: {body_offset: auto}
