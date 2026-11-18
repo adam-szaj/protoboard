@@ -12,6 +12,20 @@ armed-transform commands provide movement, rotation, confirmation and cancellati
 clicking a pad relocates the candidate anchor. Leaving the tool cancels its preview
 and restores the Properties selector.
 
+For packages with flexible leads, first try to preserve every logical pin's
+existing pad using the full placement reach interval, including non-horizontal
+mounting. Offsets are recomputed for the target package rather than copied.
+If this fit fails, use the place-component sequence: choose the anchor pad,
+then each bendable nonanchor pin. Valid landing pads are highlighted; hover
+previews a lead and a click fixes it. Confirmation is blocked until this
+sequence is complete and DRC accepts the placement.
+
+In this unfittable case, attached wires are discarded from the floating preview
+instead of following the component. Committing removes them in the same undo
+step as the package and placement change; cancellation preserves them. Logical
+nets remain available for subsequent autorouting. A successful fit preserves
+the wires.
+
 Logical MetaPins, pin identities, schematic nets and PinKnot references are
 separate from physical package pins. A package change must preserve those
 logical identities and the component UUID. Do not remove and re-place the
@@ -23,7 +37,7 @@ component or rebuild its pin identities.
    logical pin. Reject a target that cannot represent an existing connection.
 2. Build an uncommitted candidate instance and placement. Preserve anchor,
    rotation, side and group membership. Reset physical `pin_offsets` when they
-   cannot be transferred to the target package.
+   cannot be fitted to the target package.
 3. Reconcile attached wire endpoints using both old and new logical-to-physical
    pin mappings. Leave unrelated wires that merely share old coordinates alone.
 4. Classify the complete candidate using DRC and electrical routing constraints.
@@ -56,7 +70,8 @@ mapping is the canonical endpoint anchor. Only attached wire endpoints move;
 interior vertices, layer transitions and unrelated far joints stay fixed. Skewed
 endpoint segments gain orthogonal bends. Every move recomputes from the original
 route to avoid accumulated edits. Collapsed fragments stay pending until a move
-makes them representable. Wires are never dropped automatically.
+makes them representable. Failed flexible-pin fitting instead uses an unwired
+placement preview and the existing undoable `DropWiresCommand`.
 
 The accepted transaction is one macro containing
 `SetComponentPackageVariantCommand` and `TransformDragSetCommand`. Existing

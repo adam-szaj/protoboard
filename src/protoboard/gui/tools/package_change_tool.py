@@ -6,6 +6,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
+from protoboard.controller.ports import LEFT_BUTTON
 from protoboard.gui.tools.gui_tools import ArmedTransformTool
 
 if TYPE_CHECKING:
@@ -42,6 +43,8 @@ class PackageChangeTool(ArmedTransformTool):
         return self._operation
 
     def deactivate(self) -> None:
+        if self._preview is not None:
+            self._preview.clear_redrag()
         super().deactivate()
         self._on_finish()
 
@@ -51,7 +54,7 @@ class PackageChangeTool(ArmedTransformTool):
     def on_press(self, inp: PointerInput) -> bool:
         armed = self._armed
         controller = self._controller
-        if armed is None or controller is None:
+        if armed is None or controller is None or inp.button != LEFT_BUTTON:
             return False
         context = armed.preview_context()
         cid = next(iter(armed.comp_ids))
@@ -59,5 +62,40 @@ class PackageChangeTool(ArmedTransformTool):
         target: Point = controller.snap(
             inp.scene_pos, active_group_id=self._active_group_id
         )
+        if self._operation.placement_pending:
+            if self._operation.placement_pin is None:
+                self._operation.place_anchor(target)
+            else:
+                self._operation.place_pin(target, confirm=True)
+            self._status(self._operation.status_hint())
+            self._draw_placement_pads()
+            return True
         controller.move_armed(target.x - current.x, target.y - current.y)
         return True
+
+    def on_move(self, inp: PointerInput) -> None:
+        if not self._operation.placement_pending or self._controller is None:
+            return
+        target = self._controller.snap(
+            inp.scene_pos, active_group_id=self._active_group_id
+        )
+        if self._operation.placement_pin is None:
+            self._operation.place_anchor(target, confirm=False)
+            return
+        ok = self._operation.place_pin(target, confirm=False)
+        if self._preview is not None:
+            self._preview.show_redrag_live(target, ok)
+
+    def _draw_placement_pads(self) -> None:
+        preview, view = self._preview, self._view
+        if preview is None or view is None:
+            return
+        preview.clear_redrag()
+        if self._operation.placement_pin is not None:
+            for point in view.board_pad_positions():
+                if self._operation.can_place_pin(point):
+                    preview.show_redrag_pad(point)
+
+    def on_scene_cleared(self) -> None:
+        super().on_scene_cleared()
+        self._draw_placement_pads()

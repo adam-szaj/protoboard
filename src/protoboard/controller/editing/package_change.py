@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import structlog
 
@@ -13,15 +13,21 @@ from protoboard.controller.editing.armed_transform import ArmedTransform
 from protoboard.controller.editing.drag_commit import classify_drag_commit
 from protoboard.controller.editing.preview_state import PreviewState
 from protoboard.domain.commands.base import MacroCommand
-from protoboard.domain.commands.component_cmds import SetComponentPackageVariantCommand
+from protoboard.domain.commands.component_cmds import (
+    DropWiresCommand,
+    SetComponentPackageVariantCommand,
+)
+from protoboard.domain.components.package.reach import effective_bend_specs
 from protoboard.domain.layout.drag_analysis import (
     DragAnalysis,
     DragSeverity,
 )
 from protoboard.domain.layout.package_change import (
+    fit_package_placement,
     prepare_package_change,
     reconcile_package_wires,
 )
+from protoboard.domain.layout.placement import pin_world_position, placement_transform
 from protoboard.geometry import Transform2D
 
 if TYPE_CHECKING:
@@ -35,7 +41,7 @@ _log = structlog.get_logger(__name__)
 
 
 class PackageChangeTransform(ArmedTransform):
-    """A terminal transform that preserves connections and never drops wires."""
+    """Fit existing connections, or replace using a fresh unwired placement."""
 
     def __init__(
         self,
@@ -59,6 +65,25 @@ class PackageChangeTransform(ArmedTransform):
         self._candidate_instances = instances
         self._package_wire_ids = wires
         self._geometry_error: str | None = None
+        candidate = instances[component_id]
+        assert candidate.definition is not None
+        self._bend_specs = effective_bend_specs(candidate.definition, candidate)
+        pins = sorted(
+            pin for pin, spec in self._bend_specs.items() if pin != 1 and spec.is_free()
+        )
+        needs_placement = (
+            new_variant != ctx.instances[component_id].package_variant
+            and bool(pins)
+            and fit_package_placement(
+                ctx.layout, ctx.instances, component_id, candidate
+            )
+            is None
+        )
+        self._placement_pins = pins if needs_placement else []
+        self._needs_anchor = needs_placement
+        self._discard_wire_ids = wires if needs_placement else frozenset()
+        if self._discard_wire_ids:
+            self._package_wire_ids = frozenset()
         super().__init__(
             ctx,
             comp_ids=frozenset({component_id}),
@@ -69,6 +94,10 @@ class PackageChangeTransform(ArmedTransform):
             mode="move",
         )
         self._preview_layout = preview
+        if self._discard_wire_ids:
+            DropWiresCommand(self._discard_wire_ids).apply(
+                cast("ComponentState", self.preview_context())
+            )
         self._reconcile_wires()
 
     def preview_instances(self) -> dict[uuid.UUID, ComponentInstance]:
@@ -88,7 +117,67 @@ class PackageChangeTransform(ArmedTransform):
         self._status = status
 
     def status_hint(self) -> str:
+        if self._needs_anchor:
+            return "Package change · choose anchor pad · cancel to discard"
+        if self.placement_pin is not None:
+            return f"Package change · choose pad for pin {self.placement_pin}"
         return "Package change · " + super().status_hint()
+
+    @property
+    def placement_pending(self) -> bool:
+        return self._needs_anchor or bool(self._placement_pins)
+
+    @property
+    def placement_pin(self) -> int | None:
+        if self._needs_anchor or not self._placement_pins:
+            return None
+        return self._placement_pins[0]
+
+    def place_anchor(self, target: Point, *, confirm: bool = True) -> None:
+        """Move or fix the anchor before placing leads, as in PlaceTool."""
+        if not self._needs_anchor:
+            return
+        current = pin_world_position(
+            self._candidate_instances[self._component_id].resolved_footprint(),
+            self._preview_layout.placements[self._component_id],
+            1,
+        )
+        if confirm:
+            self._needs_anchor = False
+        self._move(target.x - current.x, target.y - current.y)
+
+    def can_place_pin(self, target: Point) -> bool:
+        pin = self.placement_pin
+        if pin is None:
+            return False
+        placement = self._preview_layout.placements[self._component_id]
+        footprint = self._candidate_instances[self._component_id].resolved_footprint()
+        # Like PlaceTool, placement reach is measured from the anchor, not
+        # from the default lead endpoint (which need not be on a board pad).
+        return self._bend_specs[pin].is_reachable_from_pin_default(
+            pin_world_position(footprint, placement, 1), target
+        )
+
+    def place_pin(self, target: Point, *, confirm: bool) -> bool:
+        """Preview or finish a lead placement without touching committed state."""
+        pin = self.placement_pin
+        if pin is None or not self.can_place_pin(target):
+            return False
+        cid = self._component_id
+        footprint = self._candidate_instances[cid].resolved_footprint()
+        placement = self._preview_layout.placements[cid]
+        offset = (
+            placement_transform(footprint, placement).inverse().apply(target)
+            - footprint.pin_positions()[pin - 1]
+        )
+        local = self._preview_layout.placements.local_get(cid)
+        assert local is not None
+        local.pin_offsets = {**local.pin_offsets, pin: offset}
+        self._preview_layout.placements[cid] = local
+        if confirm:
+            self._placement_pins.pop(0)
+        self._emit_preview()
+        return True
 
     def _affected_wire_ids(self, layout: Layout | None = None) -> frozenset[uuid.UUID]:
         return self._package_wire_ids
@@ -99,6 +188,8 @@ class PackageChangeTransform(ArmedTransform):
         pass
 
     def _reconcile_wires(self) -> None:
+        if self._discard_wire_ids:
+            return
         try:
             reconcile_package_wires(
                 self._live_layout,
@@ -122,6 +213,8 @@ class PackageChangeTransform(ArmedTransform):
         )
 
     def _classify(self) -> DragAnalysis:
+        if self.placement_pending:
+            return self._blocked()
         if not self._is_transformed():
             return DragAnalysis(DragSeverity.CLEAR)
         if self._geometry_error is not None:
@@ -172,13 +265,19 @@ class PackageChangeTransform(ArmedTransform):
         geometry = super()._build_commit_command(decision)
         if geometry is None:
             return None
-        return MacroCommand(
+        commands: list[Command[ComponentState]] = []
+        if self._discard_wire_ids:
+            commands.append(DropWiresCommand(self._discard_wire_ids))
+        commands.extend(
             [
                 SetComponentPackageVariantCommand(
                     self._component_id, self._new_variant
                 ),
                 geometry,
-            ],
+            ]
+        )
+        return MacroCommand(
+            commands,
             description="Change component package",
         )
 

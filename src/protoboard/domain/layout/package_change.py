@@ -9,9 +9,14 @@ from uuid import UUID
 
 from protoboard.domain.components.instance import ComponentInstance
 from protoboard.domain.components.package.pin_mapping import resolve_package_option
+from protoboard.domain.components.package.reach import effective_bend_specs
 from protoboard.domain.layout.knot import PinKnot
 from protoboard.domain.layout.layout import Layout
-from protoboard.domain.layout.placement import pin_world_position
+from protoboard.domain.layout.placement import (
+    ComponentPlacement,
+    pin_world_position,
+    placement_transform,
+)
 from protoboard.domain.layout.wire import Fragment, flatten_fragments
 from protoboard.domain.schematic.net import PinRef
 from protoboard.geometry import Point
@@ -44,6 +49,73 @@ def _pin_position(
     return pin_world_position(
         instance.resolved_footprint(), layout.placements[instance.id], physical[0]
     )
+
+
+def fit_package_placement(
+    layout: Layout,
+    instances: dict[UUID, ComponentInstance],
+    component_id: UUID,
+    candidate: ComponentInstance,
+) -> ComponentPlacement | None:
+    """Fit all mapped logical pads using the placement tool's anchor reach.
+
+    Return a group-local placement, or None when a full fit is unavailable.
+    Pin 1 anchors the body; nonanchor flexible pins obey their whole allowed
+    spacing interval from that anchor, not a disc about their default hole.
+    Rigid packages retain the ordinary package-change default. No board-pad,
+    clearance or obstacle validation is performed here. A failed fit leaves
+    the original untouched so callers can start interactive pin placement.
+    """
+    original = instances[component_id]
+    local = layout.placements.local_get(component_id)
+    definition = candidate.definition
+    if local is None or definition is None:
+        return None
+    specs = effective_bend_specs(definition, candidate)
+    if not any(pin != 1 and spec.is_free() for pin, spec in specs.items()):
+        return None
+    old_definition = original.definition
+    if old_definition is None:
+        return None
+    old_option = resolve_package_option(
+        old_definition, original.package_variant, original.families
+    )
+    new_option = resolve_package_option(
+        definition, candidate.package_variant, candidate.families
+    )
+    old_footprint = original.resolved_footprint()
+    footprint = candidate.resolved_footprint()
+    targets: dict[int, Point] = {}
+    # Work before the common ancestor-group transform. This also handles group
+    # reflections whose effective side/position depends on the chosen footprint.
+    for logical, physical_pins in new_option.pin_map.items():
+        old_pins = old_option.pin_map.get(logical, ())
+        if not old_pins:
+            return None
+        target = pin_world_position(old_footprint, local, old_pins[0])
+        for physical in physical_pins:
+            targets[physical] = target
+    if set(targets) != set(range(1, footprint.pin_count() + 1)):
+        return None
+    fitted = replace(local, pin_offsets={})
+    fitted.position = fitted.position + (
+        targets[1] - pin_world_position(footprint, fitted, 1)
+    )
+    inverse = placement_transform(footprint, fitted).inverse()
+    for pin, target in targets.items():
+        baseline = pin_world_position(footprint, fitted, pin)
+        if pin == 1:
+            continue
+        spec = specs.get(pin)
+        if spec is not None and spec.is_free():
+            if not spec.is_reachable_from_pin_default(targets[1], target):
+                return None
+            offset = inverse.apply(target) - footprint.pin_positions()[pin - 1]
+            if offset.dx != 0.0 or offset.dy != 0.0:
+                fitted.pin_offsets[pin] = offset
+        elif baseline != target:
+            return None
+    return fitted
 
 
 def prepare_package_change(
@@ -109,7 +181,10 @@ def prepare_package_change(
     preview.set_pin_resolver(lambda pin: _pin_position(preview, candidates, pin))
     if new_variant == instance.package_variant:
         return preview, candidates, frozenset()
-    preview.placements[component_id] = replace(placement, pin_offsets={})
+    fitted = fit_package_placement(layout, instances, component_id, candidate)
+    preview.placements[component_id] = (
+        fitted if fitted is not None else replace(placement, pin_offsets={})
+    )
     if defer_wires:
         attached = _attached_pins(layout, component_id)
         return (
