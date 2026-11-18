@@ -28,7 +28,7 @@ def test_radial_electrolytic_catalogue() -> None:
         assert variant is not None
         pkg = variant.package
         assert isinstance(pkg, Cylinder)
-        assert pkg.display_label == variant.label == f"Radial-D{size}"
+        assert pkg.display_label == variant.label == f"Radial-2.5mm/{size}x{length}"
         assert pkg.lineage[-3:] == ("generic-cylinder", root, address)
         assert (pkg.diameter_mm, pkg.length_mm) == (float(size), length)
         assert pkg.color == "#b8b8c0"
@@ -52,3 +52,28 @@ def test_generated_family_variant(name: str) -> None:
     assert isinstance(pkg, Cylinder)
     assert (pkg.diameter_mm, pkg.length_mm) == (8, 9)
     assert pkg.pin_positions() == [Point(0, 0), Point(2, 0)]
+
+
+@pytest.mark.parametrize("generated", [False, True])
+def test_variant_fields_in_label_template(generated: bool) -> None:
+    recipe = (
+        {"ref": "$generic-cylinder", "pins": {"count": 2}}
+        if generated
+        else {"extends": "cylinder_radial", "dims": {"diameter": 8, "length": 12}}
+    )
+    family = parse_family(
+        {
+            "family": "test",
+            **recipe,
+            "label_template": "{name} {variant.name} {id} {variant.id} "
+            "{label} {rating.volts} {pins.count}",
+            "variants": [
+                {"id": "a", "name": "5mm/8x12", "label": "Can", "rating": {"volts": 25}}
+            ],
+        },
+        Path("example.yaml"),
+        load_builtin_package_defs(),
+    )
+    assert family.default_variant().package.display_label == (
+        "5mm/8x12 5mm/8x12 a a Can 25 2"
+    )

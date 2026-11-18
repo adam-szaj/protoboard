@@ -23,7 +23,10 @@ from protoboard.domain.components.package.body import (
     LeadArrangement,
     MountStyle,
 )
-from protoboard.domain.components.package.labels import render_label
+from protoboard.domain.components.package.labels import (
+    concrete_label_values,
+    render_label,
+)
 from protoboard.domain.components.package.offsets import (
     cumulative_positions,
     expand_direction,
@@ -87,6 +90,16 @@ def deep_merge(
         else:
             out[key] = val
     return out
+
+
+def render_package_label(
+    template: object, values: PackageDict, variant: PackageDict | None
+) -> str | None:
+    if variant is not None and template is not None:
+        # Keep resolved geometry for auto/defaulted fields, including nested ones.
+        values = deep_merge(values, concrete_label_values(variant))
+        values["variant"] = variant
+    return render_label(template, values)
 
 
 def resolve_extends(name: str, registry: dict[str, PackageDict]) -> PackageDict:
@@ -639,6 +652,7 @@ def build_package(
     *,
     lineage: tuple[str, ...] = (),
     resolve_auto: ResolveAuto | None = None,
+    variant: PackageDict | None = None,
 ) -> Package:
     merged, schema, raw_values = _apply_schema(merged, pkg, resolve_auto)
     shape = merged.get("shape")
@@ -660,7 +674,9 @@ def build_package(
     raw_values["pins"]["count"] = leads.pin_count
     label_values = deep_merge(merged, {"pins": {"count": leads.pin_count}})
     try:
-        display_label = render_label(merged.get("label_template"), label_values)
+        display_label = render_package_label(
+            merged.get("label_template"), label_values, variant
+        )
     except ValueError as exc:
         raise PackageDefError(f"{pkg}: {exc}") from exc
     bendable_pins = _bendable_pins(merged.get("bendable_pins"), leads.pin_count, pkg)

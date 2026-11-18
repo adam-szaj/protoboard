@@ -5,7 +5,7 @@ families:
     pins: {count: 2}
     label: "Radial electrolytic"
     color: "#b8b8c0"
-    label_template: "Radial-D{variant.id}"
+    label_template: "Radial-{name}"
     default: "5"
     variants:
       - id: "5"

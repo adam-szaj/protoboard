@@ -205,18 +205,16 @@ def _build_variant(
         else:
             node[key] = val
 
-    node["variant"] = {"id": variant_id}
     address = f"{family_id}/{variant_id}"
     try:
         if "ref" in node or "kind" in node:
-            option = {**variant, "name": node.pop("name", variant_id)}
-            package = _generate_variant(node, option, family_id, address)
+            package = _generate_variant(node, variant, family_id, address)
         else:
             registry = {**generics, address: {**node, "name": address}}
             merged = resolve_extends(address, registry)
             chain = extends_chain(address, registry)
             lineage = (*chain[:-1], family_id, address)
-            package = build_package(merged, address, lineage=lineage)
+            package = build_package(merged, address, lineage=lineage, variant=variant)
     except PackageDefError as exc:
         raise ValueError(f"{path}:{address}: {exc}") from exc
     label = str(variant.get("label", package.display_label or variant_id))
@@ -224,7 +222,7 @@ def _build_variant(
 
 
 def _generate_variant(
-    node: dict[str, Any], option: dict[str, Any], family_id: str, address: str
+    node: dict[str, Any], variant: dict[str, Any], family_id: str, address: str
 ) -> Package:
     """Dispatch a family variant through the registered kind and retain its address."""
     kind = node.pop("kind", None)
@@ -240,8 +238,11 @@ def _generate_variant(
     count = pins.get("count") if isinstance(pins, dict) else None
     if type(count) is not int or count < 1:
         raise PackageDefError("generator needs a positive pins.count")
+    option = {**variant, "name": node.pop("name", str(variant["id"]))}
     result = build_kind_package(
-        kind, GeneratorContext(pin_count=count, values=node, option=option)
+        kind,
+        GeneratorContext(pin_count=count, values=node, option=option),
+        variant=variant,
     )
     package = result.package
     if package is None or package.pin_count() != count:

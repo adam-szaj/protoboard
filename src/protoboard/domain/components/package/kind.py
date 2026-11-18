@@ -50,12 +50,12 @@ from protoboard.domain.components.package.kind_nodes import (
 )
 from protoboard.domain.components.package.labels import (
     concrete_label_values,
-    render_label,
 )
 from protoboard.domain.components.package.loader import (
     PackageDefError,
     build_package,
     deep_merge,
+    render_package_label,
 )
 from protoboard.domain.components.package.schema import (
     ParamSchema,
@@ -170,6 +170,7 @@ def _generate_with_template(
     node: KindNode,
     gen: PackageGenerator,
     ctx: GeneratorContext,
+    variant: dict[str, Any] | None,
 ) -> tuple[GeneratorContext, bool]:
     """Run the generator; report whether the loader rendered the template label.
 
@@ -191,6 +192,7 @@ def _generate_with_template(
         node.kind,
         lineage=node.lineage,
         resolve_auto=lambda _: dict(out.values),
+        variant=variant,
     )
     return out.with_package(pkg), True
 
@@ -199,6 +201,8 @@ def build_kind_package(
     kind: str | Sequence[str],
     ctx: GeneratorContext,
     schema: ParamSchema | None = None,
+    *,
+    variant: dict[str, Any] | None = None,
 ) -> GeneratorContext:
     """Generate the body for *kind* — one generator or a left→right chain.
 
@@ -290,7 +294,9 @@ def build_kind_package(
             )
             node = KIND_NODES.get(current) if final else None
             if node is not None:
-                out, label_rendered = _generate_with_template(node, gen, step_ctx)
+                out, label_rendered = _generate_with_template(
+                    node, gen, step_ctx, variant
+                )
             else:
                 out, label_rendered = gen.generate(step_ctx), False
             if out.residual is not None:
@@ -335,8 +341,8 @@ def build_kind_package(
                     dict(concrete_values.get("pins") or {}), {"count": pkg.pin_count()}
                 )
                 try:
-                    changes["display_label"] = render_label(
-                        label_values["label_template"], concrete_values
+                    changes["display_label"] = render_package_label(
+                        label_values["label_template"], concrete_values, variant
                     )
                 except ValueError as exc:
                     raise PackageDefError(f"{current}: {exc}") from exc

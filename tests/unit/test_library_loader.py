@@ -978,10 +978,7 @@ class TestConsolidatedPassives:
         assert family.ref == "c-tht/radial-electrolytic"
         options = offered_package_options(cp, families)
         assert [o.name for o in options] == [
-            "Radial-D5",
-            "Radial-D6.3",
-            "Radial-D8",
-            "Radial-D10",
+            v.package.display_label for v in families[family.ref].variants
         ]
         assert all(o.pin_map == {1: (1,), 2: (2,)} for o in options)
         assert all(o.group == "Metal electrolytic" for o in options)

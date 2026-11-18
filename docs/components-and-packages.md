@@ -709,8 +709,11 @@ W rodzinie generowanej podaj `ref: "$generic-cylinder"` i `pins: {count: 2}`.
 Wariant o `id: "8"` i `name: "2.5mm/8x12"` ma rozstaw wyprowadzeń 2,5 mm,
 średnicę 8 mm i wysokość 12 mm. Akceptowany jest też zapis `2.5mm@8x12`.
 Identyfikator służy do zapisu wyboru w projekcie. Wspólny dla rodziny
-`label_template: "Radial-D{variant.id}"` nadaje temu wariantowi nazwę
-`Radial-D8` w pickerze.
+`label_template: "Radial-{name}"` nadaje temu wariantowi nazwę
+`Radial-2.5mm/8x12` w pickerze. Pole wariantu można podać bezpośrednio
+(`{id}`, `{name}`, `{rating.volts}`) lub z prefiksem `variant.`.
+Podstawiana wartość musi być skalarna. Przy krótkim zapisie pola wariantu
+mają pierwszeństwo przed obliczonymi polami pakietu.
 
 W aktualnym kodzie siatka domeny pakietów wynosi **2,5 mm na otwór**.
 `jst` nie przyjmuje parametru rzeczywistego rastra JST PH 2,0 mm ani XH 2,5 mm:
