@@ -15,7 +15,6 @@ from __future__ import annotations
 import uuid
 from typing import TYPE_CHECKING
 
-from protoboard.controller.tools.route_tool import RouteTool
 from protoboard.domain.layout.layout import ROOT_GROUP_ID
 from protoboard.geometry import Point, Rect, Transform2D
 from protoboard.gui.throttle import ParkLatestThrottle, TimerWrap
@@ -104,12 +103,11 @@ class ViewCamera:
 
     @traced()
     def set_camera_side(self, side: str) -> None:
-        """Switch between top and bottom camera.  Syncs tool side."""
+        """Switch between top and bottom views of the board."""
         if side == self._camera_side:
             return
         self._camera_side = side
         self._view.mark_board_layer_dirty()
-        self._sync_tool_side(side)
         self._apply_view_transform()
         self._view.refresh()
 
@@ -160,13 +158,6 @@ class ViewCamera:
         # the pixmap *content* is still valid — the bridge transform
         # handles the mirror.  Keep the anchor for a smooth visual jump.
         view.invalidate_bg_cache(keep_anchor=True)
-
-    @traced()
-    def _sync_tool_side(self, side: str) -> None:
-        tool = self._view.active_tool
-        if isinstance(tool, RouteTool):
-            tool.set_options(side=side)
-        self._view.application_actions.set_wire_side(side)
 
     # Convenience toggles (used by menu/keyboard).  Each axis flips
     # independently so combining H + V produces ``mirror_hv``.

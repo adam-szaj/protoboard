@@ -1283,8 +1283,6 @@ class MainWindow(QMainWindow):
 
         self._board_view.set_camera_side(side)
         self._sync_view_actions()
-        # Keep wire side in sync.
-        self.set_wire_side(side)
 
     def _sync_view_actions(self) -> None:
         """Synchronise all view-related checkable actions with BoardView state."""

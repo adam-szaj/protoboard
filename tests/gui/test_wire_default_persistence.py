@@ -84,3 +84,37 @@ class TestPersistOnChange:
         mw = _window(qtbot, AppSettings())
         mw.set_wire_insulated(True)
         assert load_app_settings().wire_default_insulated is True
+
+
+@pytest.mark.parametrize("wire_side,insulated", [("bottom", True), ("top", False)])
+def test_camera_actions_preserve_route_and_defaults(qtbot, wire_side, insulated):
+    from protoboard.controller.ports import Mods
+    from protoboard.geometry import Point
+
+    mw = _window(qtbot, AppSettings())
+    mw.set_wire_side(wire_side)
+    mw.set_wire_insulated(insulated)
+    saved = APP._CONFIG_PATH.read_bytes()
+    mw._tool_route()
+    view = mw._board_view
+    tool = view.active_tool
+    assert tool.default_action(Point(0.5, 0.5), Mods())
+    assert tool.default_action(Point(1.5, 0.5), Mods())
+    points, legs = tuple(tool._points), tuple(tool._legs)
+    assert len(points) == 2 and len(legs) == 1
+    for action, side in (
+        (mw._act_camera_bottom, "bottom"),
+        (mw._actions[KB.ACTION_CAMERA_TOGGLE], "top"),
+        (mw._act_camera_top, "top"),
+    ):
+        action.trigger()
+        assert view.camera_side == side
+        assert view.active_tool is tool
+        assert (tool._side, tool._start_side, tool._insulated) == (
+            wire_side,
+            wire_side,
+            insulated,
+        )
+        assert (tuple(tool._points), tuple(tool._legs)) == (points, legs)
+        assert (mw._wire_side, mw._wire_insulated) == (wire_side, insulated)
+        assert APP._CONFIG_PATH.read_bytes() == saved
