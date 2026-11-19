@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from protoboard.controller.view_options.theme import Theme
     from protoboard.domain.components.definition import ComponentDefinition
     from protoboard.geometry import Point, Vector
+    from protoboard.types import Side
 
 
 class PlacePreview(Protocol):
@@ -25,6 +26,7 @@ class PlacePreview(Protocol):
         defn: ComponentDefinition,
         *,
         rotation: int,
+        side: Side,
         pin_offsets: dict[int, Vector],
         package_variant: str | None,
         theme: Theme,

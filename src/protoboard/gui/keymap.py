@@ -399,7 +399,7 @@ class KeyMap(AbstractKeyMap):
         """Register a tool's declared actions (``key_actions()`` output).
 
         *actions* maps ``"<category>.action.<name>" -> shortcut | None``.  A
-        ``None`` value inherits the matching ``global.action.<name>`` default; a
+        ``None`` inherits the namespaced default, then ``global.action.<name>``; a
         literal shortcut overrides for that tool.  A literal shortcut that
         collides with a ``final`` action's trigger is rejected — unless it is
         declared on that final action id itself, which *extends* the action
@@ -450,8 +450,8 @@ class KeyMap(AbstractKeyMap):
 
         Order: user override on this map (taken verbatim; ``""`` means
         explicitly unbound) → the action declared on this map (a ``None``
-        binding inherits the generic ``global.action.<name>`` through the
-        chain) → the parent map.
+        binding inherits the namespaced default or the generic global binding)
+        → the parent map.
         """
         if action_id in self._overrides:
             return self._overrides[action_id]
@@ -471,6 +471,12 @@ class KeyMap(AbstractKeyMap):
                 ]
                 return "|".join([base, *extra]) if base else text
             return text
+        # Tool declarations with no literal inherit their namespaced YAML
+        # default before falling back to the global action of the same name.
+        if self._parent is not None:
+            inherited = self._parent.resolve_action(action_id)
+            if inherited is not None and inherited.shortcuts is not None:
+                return self._parent.resolve(action_id)
         gid = _global_id(name_of(action_id))
         if gid == action_id:
             return ""  # an unbound global action

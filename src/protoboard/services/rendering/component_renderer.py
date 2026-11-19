@@ -39,6 +39,7 @@ from protoboard.domain.layout.placement import (
     PlacementMap,
     iter_footprint_pin_positions,
     iter_pin_world_positions,
+    position_for_pin_one,
 )
 from protoboard.domain.layout.wire import Wire
 from protoboard.domain.schematic.net import PinRef
@@ -46,6 +47,7 @@ from protoboard.domain.schematic.schematic import Schematic
 from protoboard.geometry import Point, Rect, Vector
 from protoboard.services.rendering.body_shapes import body_shape_for
 from protoboard.services.rendering.qt_geometry import to_qrectf
+from protoboard.types import Side
 
 _ALPHA_ACTIVE = 1.0  # components in the active group
 _ALPHA_SUBGROUP = 0.45  # components inside a child group of the active group
@@ -757,6 +759,7 @@ def make_ghost_item(
     theme: Theme = DEFAULT_THEME,
     pin_offsets: dict[int, Vector] | None = None,
     package_variant: str | None = None,
+    side: Side = "top",
 ) -> QGraphicsItemGroup:
     """Return a semi-transparent QGraphicsItemGroup previewing *defn* at origin.
 
@@ -769,7 +772,7 @@ def make_ghost_item(
         component_id=uuid.UUID(int=0),
         position=Point(0.0, 0.0),
         rotation=rotation,
-        side="top",
+        side=side,
         pin_offsets=pin_offsets or {},
     )
     # The chosen variant drives both the body shape and the pin spacing: a
@@ -786,6 +789,7 @@ def make_ghost_item(
         pkg = resolve_component_package(defn, ghost_inst, theme.package_families or {})
         if pkg is not None:
             fp = pkg
+    placement.position = position_for_pin_one(fp, placement, Point(0, 0))
     positions = [
         position
         for _pin_number, position in iter_footprint_pin_positions(fp, placement)

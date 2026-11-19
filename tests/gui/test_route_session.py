@@ -219,6 +219,10 @@ def test_toggle_side_claims_its_rebound_shortcut(board_view) -> None:
 
     tool = RouteTool()
     board_view.set_tool(tool)
+    assert tool.wants_key(key_inp(Qt.Key.Key_F))
+    assert tool.on_key(key_inp(Qt.Key.Key_F))
+    assert tool._side == "top"
+    assert tool.on_key(key_inp(Qt.Key.Key_B))
     board_view.keymap.set_override("route-tool.action.side_toggle", "V")
     assert tool.wants_key(key_inp(Qt.Key.Key_V))
     assert tool.on_key(key_inp(Qt.Key.Key_V))

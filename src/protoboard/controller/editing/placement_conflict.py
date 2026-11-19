@@ -156,7 +156,10 @@ def check_and_resolve(
         session.instances,
         session.components,
     ):
-        if other.placement.component_id == instance_id:
+        if (
+            other.placement.component_id == instance_id
+            or other.placement.side != placement.side
+        ):
             continue
         other_footprint = other.instance.resolved_footprint()
         other_bbox = component_bbox(

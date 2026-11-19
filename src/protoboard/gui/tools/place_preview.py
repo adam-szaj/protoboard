@@ -37,6 +37,7 @@ if TYPE_CHECKING:
     from protoboard.controller.view_options.theme import Theme
     from protoboard.domain.components.definition import ComponentDefinition
     from protoboard.geometry import Point, Vector
+    from protoboard.types import Side
 
 _REACH_PAD_RADIUS = 0.18
 
@@ -67,6 +68,7 @@ class QtPlacePreview:
         defn: ComponentDefinition,
         *,
         rotation: int,
+        side: Side,
         pin_offsets: dict[int, Vector],
         package_variant: str | None,
         theme: Theme,
@@ -75,6 +77,7 @@ class QtPlacePreview:
         ghost = make_ghost_item(
             defn,
             rotation=rotation,
+            side=side,
             theme=theme,
             pin_offsets=pin_offsets,
             package_variant=package_variant,

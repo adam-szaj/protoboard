@@ -118,3 +118,63 @@ def test_camera_actions_preserve_route_and_defaults(qtbot, wire_side, insulated)
         assert (tuple(tool._points), tuple(tool._legs)) == (points, legs)
         assert (mw._wire_side, mw._wire_insulated) == (wire_side, insulated)
         assert APP._CONFIG_PATH.read_bytes() == saved
+
+
+def test_f_toggles_only_active_tools_side(qtbot):
+    from PySide6.QtCore import Qt
+
+    from protoboard.gui.tools.gui_tools import PlaceTool, RouteTool
+
+    mw = _window(qtbot, AppSettings())
+    view = mw._board_view
+    mw.show()
+    mw.activateWindow()
+    mw._tool_route()
+    view.setFocus()
+    qtbot.waitUntil(view.hasFocus)
+    route = view.active_tool
+    assert isinstance(route, RouteTool)
+    qtbot.keyClick(view, Qt.Key.Key_F)
+    assert route._side == mw._wire_side == "top"
+    mw._tool_place("LM358")
+    place = view.active_tool
+    assert isinstance(place, PlaceTool)
+    qtbot.keyClick(view, Qt.Key.Key_F)
+    assert place._side == "bottom"
+    assert mw._wire_side == view.camera_side == "top"
+
+
+def test_preferences_rebinds_place_side_without_changing_route(
+    qtbot, tmp_path, monkeypatch
+):
+    from PySide6.QtCore import Qt
+
+    from protoboard import paths
+    from protoboard.gui.dialogs.preferences_dialog import PreferencesDialog
+    from protoboard.gui.tools.gui_tools import PlaceTool, RouteTool
+    from tests.gui.input_helpers import key_inp
+
+    monkeypatch.setattr(paths, "KEYBINDINGS_V2_FILE", tmp_path / "tool-keys.yaml")
+    mw = _window(qtbot, AppSettings())
+    mw._tool_place("LM358")
+    tool = mw._board_view.active_tool
+    assert isinstance(tool, PlaceTool)
+
+    def edit_binding(dialog):
+        tabs = dialog._shortcuts_page._km_tabs
+        action = "place-tool.action.side_bottom"
+        widget = next(tab._edits[action] for tab in tabs if action in tab._edits)
+        assert widget.text() == "B"
+        widget.setText("Q")
+        dialog._shortcuts_page.apply()
+
+    monkeypatch.setattr(PreferencesDialog, "exec", edit_binding)
+    mw._open_preferences()
+    assert not tool.wants_key(key_inp(Qt.Key.Key_B))
+    assert tool.on_key(key_inp(Qt.Key.Key_Q))
+    assert tool._side == "bottom"
+    mw._tool_route()
+    route = mw._board_view.active_tool
+    assert isinstance(route, RouteTool)
+    assert route.wants_key(key_inp(Qt.Key.Key_B))
+    assert not route.wants_key(key_inp(Qt.Key.Key_Q))

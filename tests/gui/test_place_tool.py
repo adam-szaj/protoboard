@@ -394,6 +394,27 @@ class TestPlaceToolSmdMount:
         assert (round(p1.x), round(p1.y)) == (1, 1)
         assert (round(p2.x), round(p2.y)) == (2, 2)  # SE diagonal neighbour
 
+    def test_bottom_pin_drag_lands_on_clicked_pad_after_rotation(
+        self, board_view, session
+    ):
+        from protoboard.domain.layout.placement import pin_world_position
+
+        name = self._add_smd_def(session)
+        tool = PlaceTool(name)
+        board_view.set_tool(tool)
+        anchor, target = Point(2.5, 2.5), Point(3.5, 3.5)
+        tool.on_press(pointer(anchor.x, anchor.y))
+        board_view.keymap.set_override("place-tool.action.side_bottom", "Q")
+        assert not tool.wants_key(key_inp(Qt.Key.Key_B))
+        assert tool.on_key(key_inp(Qt.Key.Key_Q))
+        _key_r(tool)
+        tool.on_press(pointer(target.x, target.y))
+        (pl,) = session.layout.placements.values()
+        fp = session.components[name].default_footprint(session.package_families)
+        assert pl.side == "bottom"
+        assert pin_world_position(fp, pl, 1) == anchor
+        assert pin_world_position(fp, pl, 2) == target
+
     def test_axial_pin1_anchors_at_click(self, session: EditorSession) -> None:
         # Regression: an axial part (R / diode) has BOTH leads free, so its
         # bendable specs are {1, 2}. Pin 1 is the anchor and must land exactly on
@@ -636,3 +657,45 @@ class TestPlacementPromptSeam:
         prompts = PlacementPrompts(pad=lambda _req: False, wire=lambda _req: None)
         self._place_r(board_view, 0.5, 0.5, prompts=prompts)
         assert len(session.layout.placements) == 1
+
+
+def test_choose_mount_side_and_keep_dip_anchor(board_view, session, monkeypatch):
+    from protoboard.domain.layout.placement import pin_world_position
+
+    monkeypatch.setattr(
+        "protoboard.controller.tools.place_tool.load_app_settings",
+        lambda: AppSettings(auto_accept_placement=True),
+    )
+    tool = PlaceTool("LM358")
+    board_view.set_tool(tool)
+    anchor = board_view.snap(Point(3.5, 0.5))
+    tool.on_move(pointer(anchor.x, anchor.y))
+    for key in (Qt.Key.Key_B, Qt.Key.Key_T, Qt.Key.Key_F):
+        assert tool.wants_key(key_inp(key))
+        assert tool.on_key(key_inp(key))
+    ghost = tool.preview.ghost_item
+    from PySide6.QtWidgets import QGraphicsEllipseItem
+
+    ghost_pads = {
+        (pt.x(), pt.y())
+        for dot in ghost.childItems()
+        if isinstance(dot, QGraphicsEllipseItem)
+        for pt in [dot.mapToScene(dot.rect().center())]
+    }
+    tool.on_press(pointer(anchor.x, anchor.y))
+    (placed,) = session.layout.placements.values()
+    assert placed.side == "bottom"
+    fp = session.components["LM358"].default_footprint(session.package_families)
+    assert pin_world_position(fp, placed, 1) == anchor
+    for pin in range(1, fp.pin_count() + 1):
+        pt = pin_world_position(fp, placed, pin)
+        assert (pt.x, pt.y) in ghost_pads
+
+
+def test_place_bodies_on_opposite_sides_with_distinct_pads(board_view, session):
+    tool = PlaceTool("LM358")
+    board_view.set_tool(tool)
+    tool.on_press(pointer(0.5, 0.5))
+    assert tool.on_key(key_inp(Qt.Key.Key_B))
+    tool.on_press(pointer(4.5, 1.5))
+    assert {p.side for p in session.layout.placements.values()} == {"top", "bottom"}

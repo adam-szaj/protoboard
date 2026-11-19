@@ -583,6 +583,13 @@ def pin_world_position(
     )
 
 
+def position_for_pin_one(
+    footprint: Footprint, placement: ComponentPlacement, target: Point
+) -> Point:
+    """Return the placement origin that lands pin 1 on the requested pad."""
+    return placement.position + (target - pin_world_position(footprint, placement, 1))
+
+
 def resolve_pin_world_position(
     comp_id: uuid.UUID,
     pin_number: int,

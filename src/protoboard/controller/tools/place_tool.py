@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable
+from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
@@ -43,10 +44,12 @@ from protoboard.domain.layout.placement import (
     ComponentPlacement,
     flip_component,
     pin_world_position,
+    position_for_pin_one,
     unrotate,
 )
 from protoboard.geometry import Point, Vector
 from protoboard.instrumentation.debug_trace import traced
+from protoboard.types import Side
 
 if TYPE_CHECKING:
     from protoboard.controller.editing import EditingContext
@@ -56,6 +59,8 @@ if TYPE_CHECKING:
     from protoboard.controller.tools.base import _ViewProto
     from protoboard.controller.tools.place_preview import PlacePreview
     from protoboard.controller.view_options.theme import Theme
+    from protoboard.domain.schematic.net import Net, PinRef
+
 
 _log = structlog.get_logger(__name__)
 
@@ -70,6 +75,9 @@ _ANCHOR_PIN = 1
 _ACT_ROTATE_CW = "place-tool.action.rotate_cw"
 _ACT_ROTATE_CCW = "place-tool.action.rotate_ccw"
 _ACT_FLIP = "place-tool.action.flip"
+_ACT_SIDE_TOP = "place-tool.action.side_top"
+_ACT_SIDE_BOTTOM = "place-tool.action.side_bottom"
+_ACT_SIDE_TOGGLE = "place-tool.action.side_toggle"
 _ACT_REDRAG = "place-tool.action.redrag"
 # Terminal ops resolve through the generic globals (KeyMap `final` actions
 # reserve ``Return``/``Esc`` — no tool-specific action id may rebind them; see
@@ -79,6 +87,13 @@ _ACT_REDRAG = "place-tool.action.redrag"
 # anything else on Space in the floating phase).
 _ACT_CANCEL = "global.action.cancel"
 _ACT_CONFIRM = "global.action.confirm"
+
+
+@dataclass
+class _NetAddition:
+    net: Net
+    pins: set[PinRef]
+    created: bool
 
 
 class PhaseEnum(StrEnum):
@@ -108,7 +123,10 @@ class PlaceTool(ControllerTool):
         self._definition_ref = definition_ref
         # When placing a netlist-imported instance, keep its identity.
         self._existing_instance = existing_instance  # ComponentInstance | None
-        self._package_variant = package_variant
+        self._package_variant = package_variant or (
+            existing_instance.package_variant if existing_instance is not None else None
+        )
+        self._side: Side = "top"
         self._rotation = 0
         # Ghost + reach overlay behind the semantic preview seam.  An
         # injected preview (tests) survives re-activation; the default Qt
@@ -132,6 +150,8 @@ class PlaceTool(ControllerTool):
         # Floating state (placed but not committed): the controller's resolved
         # placement, held until the user accepts (Enter) or cancels (Esc).
         self._pending: ResolvedPlacement | None = None
+        self._pending_net_additions: list[_NetAddition] = []
+        self._instance_before_place: ComponentInstance | None = None
 
     @property
     def preview(self) -> PlacePreview:
@@ -271,7 +291,7 @@ class PlaceTool(ControllerTool):
                 if self._drag_pin_queue:
                     self._current_drag_pin = self._drag_pin_queue.pop(0)
                     self._set_phase(PhaseEnum.DRAG_PIN)
-                    self._rebuild_ghost_at_anchor()
+                    self._rebuild_ghost()
                     self._update_reach_overlay()
                 else:
                     # Only the anchor pin is bendable — nothing to drag; commit
@@ -286,12 +306,13 @@ class PlaceTool(ControllerTool):
                 self._pin_offsets[self._current_drag_pin] = new_off
             if self._drag_pin_queue:
                 self._current_drag_pin = self._drag_pin_queue.pop(0)
-                self._rebuild_ghost_at_anchor()
+                self._rebuild_ghost()
                 self._update_reach_overlay()
             else:
                 self.preview.clear_reach()
-                self._commit(self._anchor_pos, pin_offsets=dict(self._pin_offsets))
+                anchor, offsets = self._anchor_pos, dict(self._pin_offsets)
                 self._reset_phase()
+                self._commit(anchor, pin_offsets=offsets)
             return True
 
         return False
@@ -307,26 +328,20 @@ class PlaceTool(ControllerTool):
             new_off = self._compute_drag_offset(snapped)
             if new_off is not None:
                 self._pin_offsets[self._current_drag_pin] = new_off
-                self._rebuild_ghost_at_anchor()
+                self._rebuild_ghost()
             self._update_reach_line(snapped)
 
     @traced()
     def key_actions(self) -> dict[str, str | None]:
-        """Declares these action ids exist — every value is ``None`` (inherit
-        the generic global default), so no shortcut LITERAL is declared here
-        (Step 2b).  Still required: an unregistered action id's rebind
-        lookup restarts at the KeyMap's *parent* (see KeyMap.resolve), which
-        can miss a user override recorded on this map when it isn't sharing
-        the parent's ``_overrides`` dict by reference; a ``None``-registered
-        action instead restarts the inherit lookup at *self*, honouring a
-        rebind recorded here.  See ``displayable_action_ids`` for the
-        equivalent [?]-overlay listing.
-        """
+        """Register commands and inherit their configurable shortcut defaults."""
         return {
             _ACT_ROTATE_CW: None,
             _ACT_ROTATE_CCW: None,
             _ACT_FLIP: None,
             _ACT_REDRAG: None,
+            _ACT_SIDE_TOP: None,
+            _ACT_SIDE_BOTTOM: None,
+            _ACT_SIDE_TOGGLE: None,
         }
 
     @traced()
@@ -339,6 +354,9 @@ class PlaceTool(ControllerTool):
             (_ACT_ROTATE_CCW, always),
             (_ACT_FLIP, always),
             (_ACT_REDRAG, always),
+            (_ACT_SIDE_TOP, always),
+            (_ACT_SIDE_BOTTOM, always),
+            (_ACT_SIDE_TOGGLE, always),
             (_ACT_CONFIRM, always),
             (_ACT_CANCEL, always),
         )
@@ -362,6 +380,11 @@ class PlaceTool(ControllerTool):
             _ACT_ROTATE_CW: lambda: self._key_rotate(90),
             _ACT_ROTATE_CCW: lambda: self._key_rotate(-90),
             _ACT_REDRAG: self._key_redrag,
+            _ACT_SIDE_TOP: lambda: self._set_side("top"),
+            _ACT_SIDE_BOTTOM: lambda: self._set_side("bottom"),
+            _ACT_SIDE_TOGGLE: lambda: self._set_side(
+                "bottom" if self._side == "top" else "top"
+            ),
             _ACT_CONFIRM: self._confirm_cmd,
             _ACT_CANCEL: self._cancel_cmd,
         }
@@ -391,6 +414,19 @@ class PlaceTool(ControllerTool):
         # before the first component is placed.
         return True
 
+    def _set_side(self, side: Side) -> bool:
+        if side == self._side:
+            return True
+        if self._phase == PhaseEnum.FLOATING:
+            return self._change_floating_side(side)
+        self._side = side
+        self._rebuild_ghost()
+        self._update_reach_overlay()
+        self._view.notify_status(
+            StatusEvent("place.side", {"text": f"Place on {side}", "timeout_ms": 2000})
+        )
+        return True
+
     @traced()
     def _key_flip_pin_pair(self) -> bool:
         """Flip pin1/pin2 while dragging a pin — anchor moves to old pin2 pad."""
@@ -404,20 +440,12 @@ class PlaceTool(ControllerTool):
             and fp.pin_count() == 2
             and self._anchor_pos is not None
         ):
-            import uuid as _uuid
-
-            tmp_pl = ComponentPlacement(
-                component_id=_uuid.UUID(int=0),
-                position=self._anchor_pos,
-                rotation=self._rotation,
-                side="top",
-                pin_offsets=dict(self._pin_offsets),
-            )
+            tmp_pl = self._anchored_placement(fp, self._anchor_pos, self._pin_offsets)
             flipped = flip_component(fp, tmp_pl)
-            self._anchor_pos = flipped.position
+            self._anchor_pos = pin_world_position(fp, flipped, 1)
             self._rotation = flipped.rotation
             self._pin_offsets = flipped.pin_offsets
-            self._rebuild_ghost_at_anchor()
+            self._rebuild_ghost()
             self._update_reach_overlay()
         return True
 
@@ -425,15 +453,9 @@ class PlaceTool(ControllerTool):
     def _key_rotate(self, delta: int) -> bool:
         """Rotate the ghost by *delta* degrees (±90)."""
         self._rotation = (self._rotation + delta) % 360
-        if self._is_phase(PhaseEnum.DRAG_PIN):
-            self._rebuild_ghost_at_anchor()
+        self._rebuild_ghost()
+        if self._phase == PhaseEnum.DRAG_PIN:
             self._update_reach_overlay()
-        else:
-            # Rebuild rebakes the body shape for the new rotation, then
-            # re-park the ghost under the cursor's last known position.
-            self._rebuild_ghost()
-            if self._last_cursor_pos is not None:
-                self.preview.move_ghost(self._last_cursor_pos)
         return True
 
     @traced()
@@ -458,7 +480,7 @@ class PlaceTool(ControllerTool):
             spec = specs.get(self._current_drag_pin)
             if spec:
                 self._pin_offsets[self._current_drag_pin] = spec.default_offset
-        self._rebuild_ghost_at_anchor()
+        self._rebuild_ghost()
         self._update_reach_overlay()
         return True
 
@@ -466,6 +488,7 @@ class PlaceTool(ControllerTool):
     def on_scene_cleared(self) -> None:
         self.preview.on_scene_cleared()
         self._rebuild_ghost()
+        self._update_reach_overlay()
 
     # ------------------------------------------------------------------
     # Ghost helpers
@@ -474,7 +497,7 @@ class PlaceTool(ControllerTool):
     @traced()
     def _rebuild_ghost(self) -> None:
         defn = self._definition()
-        if defn is None:
+        if defn is None or self._phase == PhaseEnum.FLOATING:
             self.preview.clear_ghost()
             return
         offsets: dict[int, Vector] = {}
@@ -497,16 +520,18 @@ class PlaceTool(ControllerTool):
         self.preview.show_ghost(
             defn,
             rotation=self._rotation,
+            side=self._side,
             pin_offsets=offsets,
             package_variant=self._package_variant,
             theme=theme,
         )
-
-    @traced()
-    def _rebuild_ghost_at_anchor(self) -> None:
-        self._rebuild_ghost()
-        if self._anchor_pos is not None:
-            self.preview.move_ghost(self._anchor_pos)
+        anchor = (
+            self._anchor_pos
+            if self._phase == PhaseEnum.DRAG_PIN
+            else self._last_cursor_pos
+        )
+        if anchor is not None:
+            self.preview.move_ghost(anchor)
 
     # ------------------------------------------------------------------
     # Reach overlay
@@ -577,6 +602,19 @@ class PlaceTool(ControllerTool):
             families,
         )
 
+    def _anchored_placement(
+        self, fp: Footprint, anchor: Point, offsets: dict[int, Vector]
+    ) -> ComponentPlacement:
+        pose = ComponentPlacement(
+            component_id=uuid.UUID(int=0),
+            position=anchor,
+            rotation=self._rotation,
+            side=self._side,
+            pin_offsets=dict(offsets),
+        )
+        pose.position = position_for_pin_one(fp, pose, anchor)
+        return pose
+
     @traced()
     def _pin_baseline_world(self, pin_number: int) -> Point | None:
         """World position of the pin ignoring any current offset."""
@@ -585,14 +623,10 @@ class PlaceTool(ControllerTool):
         defn = self._definition()
         if defn is None:
             return None
-        temp = ComponentPlacement(
-            component_id=uuid.UUID(int=0),
-            position=self._anchor_pos,
-            rotation=self._rotation,
-            side="top",
-            pin_offsets={},
-        )
-        return pin_world_position(self._resolved_footprint(defn), temp, pin_number)
+        fp = self._resolved_footprint(defn)
+        temp = self._anchored_placement(fp, self._anchor_pos, self._pin_offsets)
+        temp.pin_offsets.pop(pin_number, None)
+        return pin_world_position(fp, temp, pin_number)
 
     @traced()
     def _compute_drag_offset(self, cursor: Point) -> Vector | None:
@@ -616,8 +650,13 @@ class PlaceTool(ControllerTool):
                 return None
             # Convert world position of snapped pad to local offset for pin.
             world_delta = snapped - baseline
-            local_off = unrotate(world_delta, self._rotation)
-            return local_off
+            fp = self._resolved_footprint(defn)
+            local = unrotate(world_delta, self._rotation)
+            return (
+                fp.flip_transform().inverse().apply(local)
+                if self._side == "bottom"
+                else local
+            )
 
         return None
 
@@ -636,15 +675,13 @@ class PlaceTool(ControllerTool):
 
         # Resolve instance + placement + conflicts via the controller; the tool
         # keeps the floating / auto-accept UX and the phase machine.
-        resolved = self._session.edit_controller.resolve_placement(
-            self._definition_ref,
-            position=position,
-            rotation=self._rotation,
-            side="top",
-            pin_offsets=pin_offsets,
-            package_variant=self._package_variant,
-            existing_instance=self._existing_instance,
-            prompts=self.prompts,
+        defn = self._definition()
+        assert defn is not None
+        pose = self._anchored_placement(
+            self._resolved_footprint(defn), position, pin_offsets
+        )
+        resolved, additions = self._resolve_with_net_additions(
+            pose, self._existing_instance
         )
         if resolved is None:
             _log.info(
@@ -663,6 +700,8 @@ class PlaceTool(ControllerTool):
         else:
             # Enter floating — show component on board, wait for Enter/Esc.
             inst, placement = resolved.instance, resolved.placement
+            self._pending_net_additions = additions
+            self._instance_before_place = self._session.instances.get(inst.id)
             self._reset_pending(resolved)
             self._session.layout.placements[inst.id] = placement
             self._session.instances[inst.id] = inst
@@ -693,6 +732,96 @@ class PlaceTool(ControllerTool):
     @traced()
     def _reset_pending(self, resolved: ResolvedPlacement | None = None) -> None:
         self._pending = resolved
+        if resolved is None:
+            self._pending_net_additions = []
+            self._instance_before_place = None
+
+    def _resolve_with_net_additions(
+        self, pose: ComponentPlacement, instance: ComponentInstance | None
+    ) -> tuple[ResolvedPlacement | None, list[_NetAddition]]:
+        # The resolver only adds nets or pins. Measure its changes across this
+        # synchronous call so later Nets panel edits never enter the rollback.
+        nets = self._session.schematic.nets
+        before = {nid: net.pins.copy() for nid, net in nets.items()}
+        resolved = None
+        try:
+            resolved = self._session.edit_controller.resolve_placement(
+                self._definition_ref,
+                position=pose.position,
+                rotation=pose.rotation,
+                side=pose.side,
+                pin_offsets=pose.pin_offsets,
+                package_variant=self._package_variant,
+                existing_instance=instance,
+                prompts=self.prompts,
+            )
+        finally:
+            additions = []
+            for nid, net in nets.items():
+                created = nid not in before
+                pins = net.pins - before.get(nid, set())
+                if pins or created:
+                    additions.append(_NetAddition(net, pins, created))
+            if resolved is None:
+                self._remove_net_additions(additions)
+        return resolved, additions
+
+    def _remove_net_additions(
+        self, additions: list[_NetAddition]
+    ) -> list[_NetAddition]:
+        """Remove surviving preview edits and record exactly what was removed."""
+        removed = []
+        nets = self._session.schematic.nets
+        for addition in additions:
+            net = addition.net
+            if nets.get(net.id) is not net:
+                continue
+            pins = net.pins & addition.pins
+            net.pins.difference_update(pins)
+            drop_net = addition.created and not net.pins
+            if drop_net:
+                del nets[net.id]
+            removed.append(_NetAddition(net, pins, drop_net))
+        self._session.invalidate_graph()
+        return removed
+
+    @traced()
+    def _change_floating_side(self, side: Side) -> bool:
+        pending = self._pending
+        assert pending is not None
+        footprint = pending.instance.resolved_footprint()
+        candidate = pending.placement.copy()
+        anchor = pin_world_position(footprint, candidate, _ANCHOR_PIN)
+        candidate.side = side
+        candidate.position = position_for_pin_one(footprint, candidate, anchor)
+
+        # Exclude the floating pose and its provisional connections.
+        cid = pending.instance.id
+        del self._session.layout.placements[cid]
+        removed = self._remove_net_additions(self._pending_net_additions)
+        resolved = None
+        try:
+            resolved, additions = self._resolve_with_net_additions(
+                candidate, pending.instance
+            )
+        finally:
+            if resolved is None:
+                self._session.layout.placements[cid] = pending.placement
+                for change in removed:
+                    if change.created:
+                        self._session.schematic.nets[change.net.id] = change.net
+                    change.net.pins.update(change.pins)
+                self._session.invalidate_graph()
+        if resolved is None:
+            return False
+
+        self._side = side
+        self._pending_net_additions = additions
+        self._reset_pending(resolved)
+        self._session.instances[cid] = resolved.instance
+        self._session.layout.placements[cid] = resolved.placement
+        self._session.notify_changed()
+        return True
 
     @traced()
     def _commit_floating_place(self) -> None:
@@ -703,6 +832,7 @@ class PlaceTool(ControllerTool):
         self._do_place(self._pending)
         self._reset_pending()
         self._set_phase(PhaseEnum.ANCHOR)
+        self._rebuild_ghost()
         if self._view is not None:
             self._view.notify_status(StatusEvent("place.floating.cleared"))
 
@@ -712,7 +842,11 @@ class PlaceTool(ControllerTool):
         if self._pending is not None:
             inst_id = self._pending.instance.id
             self._session.layout.placements.pop(inst_id, None)
-            self._session.instances.pop(inst_id, None)
+            if self._instance_before_place is None:
+                self._session.instances.pop(inst_id, None)
+            else:
+                self._session.instances[inst_id] = self._instance_before_place
+            self._remove_net_additions(self._pending_net_additions)
             self._session.notify_changed()
         self._reset_pending()
         self._set_phase(PhaseEnum.ANCHOR)

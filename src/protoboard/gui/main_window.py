@@ -2862,7 +2862,7 @@ class MainWindow(QMainWindow):
             on_axis_labels_applied=self._on_axis_labels_applied,
             session=self._session,
             keymap=self._board_view.tools.base_keymap,
-            keymap_tools=(self._select_tool,),
+            keymap_tools=(self._select_tool, PlaceTool(""), RouteTool()),
             keymap_panels=(self._nets_editor_panel.keymap, self._props_panel.keymap),
             parent=None,
         )

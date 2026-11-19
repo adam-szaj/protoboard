@@ -29,6 +29,11 @@ defaults:
     action.step_up: "Up|W"
     action.step_down: "Down|S"
 
+  place-tool:
+    action.side_top: "T"
+    action.side_bottom: "B"
+    action.side_toggle: "F"
+
   route-tool:
     action.insulate: "I"
     action.side_top: "T"
