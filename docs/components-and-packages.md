@@ -22,7 +22,7 @@ biblioteki wskazanego przez `component_library_dirs`.
 | Jedna kompletna nazwana geometria | `ref: "#nazwa"`. |
 | Jeden korpus tylko dla danego komponentu | Komponentowe `package`. |
 | Obudowa zależna od liczby pinów lub parametrów | `package: {ref: "$generator", ...}`. |
-| Dwupinowy radialny prostopadłościan opisany nazwą rozmiaru | Nazwana opcja `ref: "$generic-prism"`. |
+| Dwupinowy radialny prostopadłościan opisany nazwą rozmiaru | Nazwana opcja `ref: "$prism-kind-from-name"`. |
 | Liczba pinów wybierana dopiero przy Place | Inline `ref: "$generator"` bez logicznego `pins.count/meta` i fizycznego `package.pins.count`. |
 
 Szablon geometrii i rodzina rozwiązują różne problemy. Szablon współdzieli
@@ -319,13 +319,13 @@ components:
     pins:
       meta: ['1', '2']
     package_options:
-      - {name: "5mm@7.2x2.5x6.5", ref: "$generic-prism", group: "Foil/Polymer"}
-      - {name: "5mm/7.2x3.5x7.2", ref: "$generic-prism", group: "Foil/Polymer"}
+      - {name: "5mm@7.2x2.5x6.5", ref: "$prism-kind-from-name", group: "Foil/Polymer"}
+      - {name: "5mm/7.2x3.5x7.2", ref: "$prism-kind-from-name", group: "Foil/Polymer"}
 ```
 
 Pierwsza ścieżka to `Foil → Polymer → 5mm@7.2x2.5x6.5`, druga to
 `Foil → Polymer → 5mm → 7.2x3.5x7.2`. Bez `group` obie opcje trafiłyby pod
-`$generic-prism`. Generator obsługuje oba separatory, ale `/` ma dodatkowo
+`$prism-kind-from-name`. Generator obsługuje oba separatory, ale `/` ma dodatkowo
 znaczenie dla drzewa.
 
 ### Stała i zmienna liczba pinów, otwarte parametry
@@ -617,7 +617,7 @@ np. dla `dims` i pól opcji.
 `required: true` bez wartości lub z `null` blokuje zwykłe `build_package`.
 `auto` spełnia kontrolę obecności. Dla geometrii musi zostać zastąpione przed
 budową kształtu; mapa pinów jest rozwiązywana później. Nie ma języka wyrażeń ani składni f-string w samym YAML; parsowanie
-nazwy przez `generic-prism` jest zachowaniem jego implementacji Python.
+nazwy przez `prism-kind-from-name` jest zachowaniem jego implementacji Python.
 
 Obsługiwane typy:
 
@@ -702,10 +702,10 @@ identyfikuje wpis w `KIND_GENERATORS`; nie jest nazwą klasy bryły ani rodziny.
 | `pin_header` | Co najmniej 2 piny; `rows: 1` domyślnie lub `rows: 2` | Listwa pinowa; dla dwóch rzędów liczba pinów musi być parzysta. Dwa rzędy oddalone o jeden otwór. |
 | `jst` | Co najmniej 2 piny | Jeden rząd i jasny korpus złącza. |
 | `generic` | Co najmniej 1 pin | Zastępczy bbox nad rzędem pinów; bez maski kolizji korpusu i bez mechaniki gięcia. To świadomie uproszczona geometria. |
-| `generic-prism` | Dokładnie 2 piny; nazwa opcji z wymiarami | Sztywny korpus radialny o podanym rozstawie i wymiarach, np. kondensator foliowy. |
-| `generic-cylinder` | Dokładnie 2 piny, rozstaw i wymiary w nazwie wariantu | Pionowy cylinder radialny, np. kondensator elektrolityczny. |
+| `prism-kind-from-name` | Dokładnie 2 piny; nazwa opcji z wymiarami | Sztywny korpus radialny o podanym rozstawie i wymiarach, np. kondensator foliowy. |
+| `cylinder-kind-from-name` | Dokładnie 2 piny, rozstaw i wymiary w nazwie wariantu | Pionowy cylinder radialny, np. kondensator elektrolityczny. |
 
-W rodzinie generowanej podaj `ref: "$generic-cylinder"` i `pins: {count: 2}`.
+W rodzinie generowanej podaj `ref: "$cylinder-kind-from-name"` i `pins: {count: 2}`.
 Wariant o `id: "8"` i `name: "2.5mm/8x12"` ma rozstaw wyprowadzeń 2,5 mm,
 średnicę 8 mm i wysokość 12 mm. Akceptowany jest też zapis `2.5mm@8x12`.
 Identyfikator służy do zapisu wyboru w projekcie. Wspólny dla rodziny
@@ -776,7 +776,7 @@ jest liczony na siatce 2,5 mm. `sil`, `pin_header`, `jst` i `generic` budują
 geometrię bezpośrednio w Pythonie; dowolne `dims` dopisane do takich wywołań
 nie zastępują automatycznie wymiarów — liczy się to, co odczytuje generator.
 
-### `generic-prism`: wymiary w nazwie opcji
+### `prism-kind-from-name`: wymiary w nazwie opcji
 
 ```yaml
 components:
@@ -786,10 +786,10 @@ components:
       meta: [A, B]
     package_options:
       - name: '5mm@7.2x2.5x6.5'
-        ref: '$generic-prism'
+        ref: '$prism-kind-from-name'
         group: 'Foliowe'
       - name: '7.5mm/10x4x8'
-        ref: '$generic-prism'
+        ref: '$prism-kind-from-name'
         group: 'Foliowe'
 ```
 
@@ -803,7 +803,7 @@ staje się poziomem drzewa pickera. Generator nie przyjmuje samej nazwy jako
 formatu f-string i nie wykonuje wyrażeń Pythona.
 
 Tego generatora używaj w `package_options` z nazwą opcji, a nie jako samego
-`package: {ref: "$generic-prism"}`: inline nie ma nazwy opcji, więc nie ma z czego
+`package: {ref: "$prism-kind-from-name"}`: inline nie ma nazwy opcji, więc nie ma z czego
 odczytać wymiarów. Gotowe wygenerowane opcje są kompletne i picker nie pyta
 ponownie o rozstaw ani `lx`, `ly`, `lz`.
 
@@ -877,7 +877,7 @@ Wywołania z pickera (`DefaultFootprintChoiceProvider._build_and_register`)
 oraz `concretize()` obecnie tworzą kontekst bez źródłowych deklaracji. Plugin,
 który wymaga ich także przy późniejszym przebudowaniu, musi przeliczyć potrzebne
 dane na samowystarczalne `values` podczas pierwszego wywołania albo ograniczyć
-się do opcji kompletnych przy ładowaniu, jak `generic-prism`.
+się do opcji kompletnych przy ładowaniu, jak `prism-kind-from-name`.
 
 Generator zwraca jeden z trzech wyników:
 

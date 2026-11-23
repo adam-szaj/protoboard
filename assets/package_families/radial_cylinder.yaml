@@ -1,22 +1,35 @@
 # SPDX-License-Identifier: MIT
 families:
   - family: c-tht/radial-electrolytic
-    ref: "$generic-cylinder"
+    ref: "$cylinder-kind-from-name"
     pins: {count: 2}
     label: "Radial electrolytic"
     color: "#b8b8c0"
-    label_template: "Radial-{name}"
+    label_template: "{name}"
     default: "5"
+    leads: {lead_r: 0.3}
     variants:
+      - id: "1_5x11"
+        name: "2.5mm/5x11"
+      - id: "1_6.3x11"
+        name: "2.5mm/6.3x11"
+      - id: "1_8x12"
+        name: "2.5mm/8x12"
+      - id: "1_10x16"
+        name: "2.5mm/10x16"
+      - id: "2_10x17"
+        name: "5mm/10x17"
+      - id: "2_13x20"
+        name: "5mm/13x20"
+      - id: "2_13x26"
+        name: "5mm/13x26"
+      - id: "2_12x15"
+        name: "5mm/12x15"
       - id: "5"
         name: "2.5mm/5x11"
-        leads: {lead_r: 0.25}
       - id: "6.3"
         name: "2.5mm/6.3x11"
-        leads: {lead_r: 0.25}
       - id: "8"
         name: "2.5mm/8x12"
-        leads: {lead_r: 0.3}
       - id: "10"
         name: "2.5mm/10x16"
-        leads: {lead_r: 0.3}

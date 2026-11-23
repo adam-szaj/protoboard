@@ -52,14 +52,14 @@ packages:
     dims: {ly: auto, lx: auto}
     leads: {body_offset: auto}
 
-  - name: generic-prism
-    kind: generic-prism
+  - name: prism-kind-from-name
+    kind: prism-kind-from-name
     extends: prism_radial
     dims: {lx: auto, ly: auto, lz: auto}
     leads: {body_offset: auto}
 
-  - name: generic-cylinder
-    kind: generic-cylinder
+  - name: cylinder-kind-from-name
+    kind: cylinder-kind-from-name
     extends: cylinder_radial
     dims: {diameter: auto, length: auto}
     leads: {body_offset: auto}

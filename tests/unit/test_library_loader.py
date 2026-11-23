@@ -162,6 +162,38 @@ class TestMetaPinMapping:
 
 
 class TestTypedPackageReferences:
+    def test_legacy_kind_is_migrated_when_reading_library(self, tmp_path):
+        from structlog.testing import capture_logs
+
+        from protoboard.services.library.loader import _read_library_file
+
+        path = tmp_path / "components.yaml"
+        path.write_text(
+            "components:\n"
+            "  - name: Inline\n"
+            "    package: {kind: sil}\n"
+            "  - name: Options\n"
+            "    package_options:\n"
+            "      - name: Chain\n"
+            "        package: {kind: [sil, pin_header], rows: 2}\n"
+            "packages:\n"
+            "  - {name: template, kind: sil}\n"
+        )
+        with capture_logs() as logs:
+            sections = _read_library_file(path)
+
+        assert sections.components[0]["package"] == {"ref": "$sil"}
+        assert sections.components[1]["package_options"][0]["package"] == {
+            "ref": ["$sil", "$pin_header"],
+            "rows": 2,
+        }
+        assert sections.packages[0]["kind"] == "sil"
+        warnings = [entry for entry in logs if entry["log_level"] == "warning"]
+        assert len(warnings) == 2
+        assert {entry["component"] for entry in warnings} == {"Inline", "Options"}
+        assert all(entry["path"] == str(path) for entry in warnings)
+        assert all("deprecated" in entry["event"] for entry in warnings)
+
     @pytest.mark.parametrize("inline", [True, False])
     def test_package_generator_ref_accepts_parameters(self, inline: bool) -> None:
         declaration = {"ref": "$pin_header", "rows": 2}
@@ -1011,8 +1043,8 @@ class TestConsolidatedPassives:
                 "name": "X",
                 "meta_pins": ["A", "B"],
                 "package_options": [
-                    {"name": "5mm@7.2x2.5x6.5", "ref": "$generic-prism"},
-                    {"name": "7.5mm@10x3x8", "ref": "$generic-prism"},
+                    {"name": "5mm@7.2x2.5x6.5", "ref": "$prism-kind-from-name"},
+                    {"name": "7.5mm@10x3x8", "ref": "$prism-kind-from-name"},
                 ],
             },
             Path("named-prisms.yaml"),
@@ -1032,6 +1064,51 @@ class TestConsolidatedPassives:
         assert first.package.pin_positions()[1].x == pytest.approx(2.0)
         assert second.package.pin_positions()[1].x == pytest.approx(3.0)
 
+    @pytest.mark.parametrize("name", ["5-7-2-6", "5:7:2:6"])
+    def test_radial_generator_uses_subclass_format(self, name: str) -> None:
+        from protoboard.domain.components.package.generators.base import (
+            GeneratorContext,
+        )
+        from protoboard.domain.components.package.generators.generic_prism import (
+            GenericPrismGenerator,
+        )
+
+        class CustomPrism(GenericPrismGenerator):
+            format = (
+                r"(?P<raster>\d+)-(?P<lx>\d+)-(?P<ly>\d+)-(?P<lz>\d+)",
+                r"(?P<raster>\d+):(?P<lx>\d+):(?P<ly>\d+):(?P<lz>\d+)",
+            )
+
+        ctx = GeneratorContext(
+            2,
+            values={
+                "dims": {"lx": "auto", "ly": "auto", "lz": "auto"},
+                "leads": {"body_offset": "auto"},
+            },
+            option={"name": name},
+        )
+        result = CustomPrism().generate(ctx)
+        assert result.values["dims"] == {"lx": 7.0, "ly": 2.0, "lz": 6.0}
+        assert result.values["leads"]["body_offset"] == [5.0, 0.0]
+
+    def test_radial_generator_uses_named_groups_for_dimensions(self) -> None:
+        from protoboard.domain.components.package.generators.base import (
+            GeneratorContext,
+        )
+        from protoboard.domain.components.package.generators.generic_prism import (
+            GenericPrismGenerator,
+        )
+
+        class CustomPrism(GenericPrismGenerator):
+            format = (r"(?P<raster>\d+)-(?P<width>\d+)",)
+
+        ctx = GeneratorContext(
+            2,
+            values={"dims": {"width": "auto"}, "leads": {"body_offset": "auto"}},
+            option={"name": "5-7"},
+        )
+        assert CustomPrism().generate(ctx).values["dims"] == {"width": 7.0}
+
     @pytest.mark.parametrize(
         "name",
         ["5mm_7.2x2.5x6.5", "5mm@7.2x2.5", "0mm@7.2x2.5x6.5", "6mm@7.2x2.5x6.5"],
@@ -1039,12 +1116,12 @@ class TestConsolidatedPassives:
     def test_named_prism_rejects_invalid_geometry(self, name: str) -> None:
         from protoboard.domain.components.package import PackageDefError
 
-        with pytest.raises(PackageDefError, match="generic-prism option"):
+        with pytest.raises(PackageDefError, match="prism-kind-from-name option"):
             _component_from_dict(
                 {
                     "name": "X",
                     "meta_pins": ["A", "B"],
-                    "package_options": [{"name": name, "ref": "$generic-prism"}],
+                    "package_options": [{"name": name, "ref": "$prism-kind-from-name"}],
                 },
                 Path("named-prisms.yaml"),
                 {},
@@ -1060,7 +1137,7 @@ class TestConsolidatedPassives:
                     "name": "X",
                     "meta_pins": ["A", "B", "C"],
                     "package_options": [
-                        {"name": "5mm@7.2x2.5x6.5", "ref": "$generic-prism"}
+                        {"name": "5mm@7.2x2.5x6.5", "ref": "$prism-kind-from-name"}
                     ],
                 },
                 Path("named-prisms.yaml"),

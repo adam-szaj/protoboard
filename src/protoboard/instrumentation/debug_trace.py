@@ -104,20 +104,24 @@ class _TracedWrapper:
         self.active = _ENABLED
 
     def __call__(self, *args: Any, **kwargs: Any) -> Any:
-        if not self.active:
-            return self.fn(*args, **kwargs)
-        _log.debug(
-            f"trace.call[{self.label}]",
-            args=[_abbr(a) for a in args],
-            kwargs={k: _abbr(v) for k, v in kwargs.items()},
-        )
         try:
-            result = self.fn(*args, **kwargs)
+            if not self.active:
+                return self.fn(*args, **kwargs)
+            _log.debug(
+                f"trace.call[{self.label}]",
+                args=[_abbr(a) for a in args],
+                kwargs={k: _abbr(v) for k, v in kwargs.items()},
+            )
+            try:
+                result = self.fn(*args, **kwargs)
+            except BaseException as exc:
+                _log.debug(f"trace.raise[{self.label}]", exc=f"{type(exc).__name__}: {exc}")
+                raise
+            _log.debug(f"trace.return[{self.label}]", result=_abbr(result))
+            return result
         except BaseException as exc:
-            _log.debug(f"trace.raise[{self.label}]", exc=f"{type(exc).__name__}: {exc}")
+            breakpoint()
             raise
-        _log.debug(f"trace.return[{self.label}]", result=_abbr(result))
-        return result
 
     def __get__(self, obj: Any, objtype: Any = None) -> Any:
         if obj is None:

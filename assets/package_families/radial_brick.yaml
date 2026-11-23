@@ -10,6 +10,7 @@ families:
         label: "11 x 4.5 x 3.5 mm"
         dims: {lx: 11.0, ly: 4.5, lz: 3.5}
         leads: {lead_r: 0.25}
+
   - family: c-tht/ceramic-brick
     extends: prism_radial
     label: "Ceramic brick"

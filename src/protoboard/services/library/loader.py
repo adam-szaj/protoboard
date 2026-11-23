@@ -818,8 +818,33 @@ def _read_library_file(path: Path) -> _LibraryFileSections:
     families_raw = data.get("families", [])
     if not isinstance(families_raw, list):
         raise SerializationError(f"{path}: 'families' must be a list")
+    components = _named_dicts("components")
+    for component in components:
+        owners = [component]
+        options = component.get("package_options")
+        if isinstance(options, list):
+            owners.extend(option for option in options if isinstance(option, dict))
+        for owner in owners:
+            package = owner.get("package")
+            if not isinstance(package, dict) or "kind" not in package:
+                continue
+            _log.warning(
+                "library.package_kind_deprecated: use package ref with $ prefix",
+                component=component["name"],
+                path=str(path),
+            )
+            kind = package["kind"]
+            if "ref" in package or "extends" in package:
+                continue
+            if isinstance(kind, str):
+                package["ref"] = "$" + kind
+            elif isinstance(kind, list) and all(isinstance(k, str) for k in kind):
+                package["ref"] = ["$" + k for k in kind]
+            else:
+                continue
+            del package["kind"]
     return _LibraryFileSections(
-        components=_named_dicts("components"),
+        components=components,
         packages=_named_dicts("packages"),
         families=[f for f in families_raw if isinstance(f, dict)],
     )

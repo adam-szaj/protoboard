@@ -329,7 +329,7 @@ class TestDefaultProvider:
                 "package_options": [
                     {
                         "name": name,
-                        "ref": "$generic-prism",
+                        "ref": "$prism-kind-from-name",
                         **({"group": group} if group is not None else {}),
                     }
                     for name in ("5mm@7.2x2.5x6.5", "5mm@7.2x3.5x7.2")

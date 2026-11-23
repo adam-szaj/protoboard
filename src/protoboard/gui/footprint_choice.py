@@ -34,11 +34,13 @@ from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 from protoboard.domain.components.package.family import resolve_variant
 
+import structlog
+_log = structlog.get_logger(__name__)
+
 if TYPE_CHECKING:
     from protoboard.domain.components.definition import ComponentDefinition
     from protoboard.domain.components.package.family import PackageFamily
     from protoboard.domain.components.package.schema import ParamSchema
-
 
 @dataclass(frozen=True, slots=True)
 class PackageOptionView:
@@ -145,24 +147,33 @@ class DefaultFootprintChoiceProvider:
         for option in offered_package_options(defn, self._families):
             family = self._families.get(option.ref.rpartition("/")[0])
             variant = resolve_variant(self._families, option.ref)
+            label: str | None = None
             if option.group is not None:
-                namespace = tuple(part for part in option.group.split("/") if part)
+                group_name = f"{option.group}/{option.name}"
+                split_group_name = group_name.split('/')
+                label = split_group_name[-1]
+                namespace = tuple(part for part in split_group_name[:-1] if part)
             elif family is not None and len(family.variants) > 1:
                 namespace = (family.display_label,)
             else:
                 namespace = ()
+
             # A rendered label is literal text, never an address or tree path.
             if variant is not None and variant.package.display_label:
                 label = variant.package.display_label
+                _log.info(cond="if", label=label)
             elif variant is not None and (
                 option.name in (option.ref, variant.label)
                 or (family is not None and option.name == family.family_id)
             ):
                 label = variant.label
+                _log.info(cond="elif", label=label)
             else:
                 path = [part for part in option.name.split("/") if part]
                 label = path[-1]
+                _log.info(cond="else", label=label)
                 namespace += tuple(path[:-1])
+            _log.info(f"label: {label}")
             out.append(
                 PackageOptionView(
                     label=label,

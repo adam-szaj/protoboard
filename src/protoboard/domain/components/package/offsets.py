@@ -66,7 +66,7 @@ def expand_offsets(raw: RawOffsetList | Sequence[float]) -> list[Vector]:
     out: list[Vector] = []
     for element in raw:
         if not isinstance(element, Sequence) or isinstance(element, (str, bytes)):
-            raise ValueError(f"offset element must be a list, got {element!r}")
+            raise ValueError(f"offset element must be a list, got {element!r} type: {type(element)}")
         parts = list(element)
         if len(parts) != 2:
             raise ValueError(
