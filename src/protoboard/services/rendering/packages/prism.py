@@ -3,8 +3,9 @@
 
 from __future__ import annotations
 
-from typing import ClassVar
+from typing import ClassVar, cast
 
+from PySide6.QtCore import QPointF
 from PySide6.QtWidgets import QGraphicsItem
 
 from protoboard.domain.components.definition import ComponentClass
@@ -15,6 +16,7 @@ from protoboard.domain.components.package.shapes import (
 from protoboard.domain.components.package.shapes import (
     local_size_holes_or_none,
 )
+from protoboard.domain.components.package.solver import RASTER_MM
 from protoboard.geometry import Point
 from protoboard.services.rendering.packages.base import (
     PackageRenderer,
@@ -32,6 +34,30 @@ class PrismRenderer(PackageRenderer):
     # Re-annotated so subclasses may register several names (a tuple) without
     # mypy narrowing the attribute to ``str`` from this assignment.
     renders: ClassVar[str | tuple[str, ...] | None] = "prism"
+
+    def eccentric_body_positions(self, positions: list[Point]) -> list[Point]:
+        """Translate pad positions by the package-local body eccentricity."""
+        eccentricity = cast(_PkgPrism, self._pkg).leads.body_eccentricity_mm
+        transform = self._body_placement(positions)
+        origin = transform.map(QPointF(0, 0))
+        offset = transform.map(
+            QPointF(eccentricity.dx / RASTER_MM, eccentricity.dy / RASTER_MM)
+        )
+        return [
+            Point(p.x + offset.x() - origin.x(), p.y + offset.y() - origin.y())
+            for p in positions
+        ]
+
+    def _draw_radial(
+        self, p1: Point, p2: Point, neg_pin: Point, *, pads: list[Point] | None = None
+    ) -> list[QGraphicsItem]:
+        positions = pads if pads is not None else [p1, p2]
+        shifted = self.eccentric_body_positions(positions)
+        items = super()._draw_radial(p1, p2, neg_pin, pads=pads)
+        dx, dy = shifted[0].x - positions[0].x, shifted[0].y - positions[0].y
+        for item in items[len(positions) - 1 :]:
+            item.moveBy(dx, dy)
+        return items
 
     def _silhouette(self, pkg: _PkgPrism) -> PrismSilhouette | None:
         """The body silhouette — the kind renderers' override point.
@@ -157,7 +183,7 @@ class PrismRenderer(PackageRenderer):
         # between the pads, leaving the metallised pads visible at each end.
         # (It is *not* stretched to span the pad gap, which read as a long thin
         # rectangle.)
-        canvas = self.axis_canvas(positions[:2], p1, p2)
+        canvas = self.axis_canvas(self.eccentric_body_positions(positions[:2]), p1, p2)
         tl, tr, br, bl = self._effective_corner_radii_mm()
         canvas.addRect(
             (-body_len / 2.0, -body_w / 2.0),

@@ -9,6 +9,7 @@ registers a renderer on import.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from textwrap import dedent
 from typing import cast
@@ -62,6 +63,35 @@ _RAW_DEFS = [
         "dims": {"diameter": 2.0, "length": 4.0},
     },
 ]
+
+
+@pytest.mark.parametrize("arrangement", ["axial", "radial"])
+def test_prism_renderer_moves_body_with_eccentricity(qtbot, arrangement) -> None:
+    from PySide6.QtGui import QColor
+
+    from protoboard.controller.view_options.theme import DEFAULT_THEME
+    from protoboard.domain.components.package.body import LeadArrangement
+    from protoboard.domain.components.package.shapes import Leads, Prism
+    from protoboard.geometry import Size3D, Vector, Vector3D
+
+    leads = Leads(
+        direction=(Vector3D(0, 0, -1),) * 2,
+        body_offset_mm=(Vector(2.5, 0),),
+        board_offset=(Vector(1, 0),),
+    )
+    pkg = Prism(
+        leads=leads, size_mm=Size3D(5, 3), arrangement=LeadArrangement(arrangement)
+    )
+    moved = replace(pkg, leads=replace(leads, body_eccentricity_mm=Vector(0, 1)))
+    pads = [Point(0, 0), Point(1, 0)]
+
+    def body_center(package):
+        items, _ = PrismRenderer(package).draw(
+            pads, QColor("gray"), QColor("black"), 1.0, 5.0, DEFAULT_THEME
+        )
+        return items[-1].sceneBoundingRect().center()
+
+    assert body_center(moved).y() == pytest.approx(body_center(pkg).y() + 0.4)
 
 
 @pytest.fixture

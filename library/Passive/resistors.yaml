@@ -20,6 +20,15 @@ packages:
     leads:
       direction: [0, 0, -1]
       body_offset: { unit: 2.5, value: [[1, 1], [1, -1]] }
+      body_eccentricity: [0.0, -1.25]
+
+  - name: trim-pot-b
+    extends: prism
+    dims: { lx: 7.5, ly: 7.5, lz: 5 }
+    leads:
+      direction: [0, 0, -1]
+      body_offset: { unit: 2.5, value: [[1, 3], [1, -3]] }
+      body_eccentricity: [0.0, 0.0]
 
 components:
   # One generic resistor — value and body are chosen per placed part.  The
@@ -78,16 +87,27 @@ components:
   - name: Pot
     description: "Potentiometer / trimmer (3-pin)"
     component_class: resistor
-    package:
-      ref: "#standard-single-pot"
-      pins:
-        map: { 1: 1, 2: 2, 3: 3 }
     default_value: "?"
     pins:
       meta:
         - "1"
         - "W"
         - "3"
+    package_options:
+      - name: single-pot
+        group: Pot
+        package:
+          ref: "#standard-single-pot"
+          # pins:
+          #   map: { 1: 1, 2: 2, 3: 3 }
+      - name: Trim-A
+        group: Trim
+        package:
+          ref: "#trim-pot-a"
+      - name: Trim-B
+        group: Trim
+        package:
+          ref: "#trim-pot-b"
 
   - name: DialPot
     description: "Potentiometer / trimmer (3-pin)"

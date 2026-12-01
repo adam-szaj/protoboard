@@ -74,7 +74,7 @@ class TO220Renderer(PrismRenderer):
         body_len, body_w = s.lx, s.ly
 
         theme = self.paint.theme
-        canvas = self.axis_canvas(positions, p1, p2)
+        canvas = self.axis_canvas(self.eccentric_body_positions(positions), p1, p2)
         canvas.track(items)
         canvas.setFillColor(self.TAB_COLOR)
         tab_h = canvas.mm(theme.to220_tab_thickness_mm)

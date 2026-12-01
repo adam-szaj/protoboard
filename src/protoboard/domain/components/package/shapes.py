@@ -614,7 +614,7 @@ class Prism(Package):
                 Transform2D.rotation_to(self._dominant_axis())
             )
         centre = _pins_bbox(self.pin_positions()).center
-        off = self.body_offset_mm
+        off = self.body_offset_mm + self.leads.body_eccentricity_mm
         t = Transform2D.translation(
             Vector(centre.x + off.dx / RASTER_MM, centre.y + off.dy / RASTER_MM)
         )
@@ -635,9 +635,10 @@ class Prism(Package):
         m_r = margin.right / RASTER_MM
         m_t = margin.top / RASTER_MM
         m_b = margin.bottom / RASTER_MM
+        eccentricity = self.leads.body_eccentricity_mm
         return Rect.of(
-            pb.x - m_l,
-            pb.y - m_t,
+            pb.x - m_l + eccentricity.dx / RASTER_MM,
+            pb.y - m_t + eccentricity.dy / RASTER_MM,
             pb.lx + m_l + m_r,
             pb.ly + m_t + m_b,
         )

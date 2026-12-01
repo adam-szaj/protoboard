@@ -12,6 +12,8 @@ later phases update — the assertions themselves stay untouched.
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
 from protoboard.domain.board.board import Board
@@ -72,6 +74,23 @@ def along_across(package: Package) -> tuple[float, float]:
 
 
 class TestPrismBbox:
+    @pytest.mark.parametrize("margin", [False, True])
+    def test_eccentricity_shifts_body_without_moving_pins(self, margin: bool) -> None:
+        leads = _leads((1.0, 1.0), (1.0, -1.0))
+        kwargs = (
+            {"margin_mm": Insets(1.0, 1.0, 1.0, 1.0)}
+            if margin
+            else {"size_mm": Size3D(7.5, 7.5)}
+        )
+        original = Prism(leads=leads, **kwargs)
+        shifted = replace(
+            original, leads=replace(leads, body_eccentricity_mm=Vector(0.0, 1.0))
+        )
+        assert shifted.pin_positions() == original.pin_positions()
+        assert shifted.bbox().x == pytest.approx(original.bbox().x)
+        assert shifted.bbox().y == pytest.approx(original.bbox().y + 0.4)
+        assert shifted.body_frame().ty == pytest.approx(original.body_frame().ty + 0.4)
+
     def test_pin_row_along_x(self) -> None:
         # length (10 mm → 4.0 holes) lands on x, width (6 mm → 2.4) on y.
         p = Prism(leads=_leads((3.0, 0.0)), size_mm=Size3D(10.0, 6.0))
